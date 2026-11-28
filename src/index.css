@@ -101,6 +101,127 @@ button {
   font-size: 1.125rem;
 }
 
+.waiting-count {
+  margin: -8px 0 24px;
+  color: #0b6e79;
+  font-weight: 650;
+}
+
+.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 720px;
+}
+
+.admin h2 {
+  margin: 0 0 12px;
+  font-size: 1.15rem;
+}
+
+.action {
+  background: #0b6e79;
+  color: #fff;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.action.secondary {
+  background: #fff;
+  color: #0b6e79;
+  border: 1px solid #0b6e79;
+}
+
+.action:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.link-line {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.link-line input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid #d5dee2;
+  border-radius: 8px;
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.person {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border: 1px solid #d5dee2;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.person p {
+  margin: 0;
+}
+
+.person .meta {
+  color: #5c6b73;
+  font-size: 0.92rem;
+}
+
+.person .actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.join {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 32px 20px;
+}
+
+.notice {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  background: #e7f3f4;
+  border-radius: 12px;
+  line-height: 1.5;
+}
+
+.join form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.join label {
+  display: block;
+  width: 100%;
+}
+
+.join input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid #d5dee2;
+  border-radius: 8px;
+  font: inherit;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;
@@ -146,5 +267,11 @@ button {
 
   .cards {
     grid-template-columns: 1fr;
+  }
+
+  .person,
+  .link-line {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
