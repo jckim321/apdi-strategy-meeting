@@ -207,8 +207,9 @@ function HomeScreen() {
                 {nextMeeting ? (
                   <div className="card-body">
                     <p className="card-dday">{dday(nextMeeting.starts_at)}</p>
-                    <p>제{nextMeeting.round}회</p>
-                    <p>{nextMeeting.title}</p>
+                    <p>
+                      제{nextMeeting.round}차 {nextMeeting.title}
+                    </p>
                     <p>
                       참석 {nextMeeting.yes_count}/{nextMeeting.total}
                     </p>
@@ -312,6 +313,7 @@ function ChairAdmin() {
               <div>
                 <p>{person.name}</p>
                 <p className="meta">{person.phone}</p>
+                <p className="meta">{person.email}</p>
               </div>
               <div className="actions">
                 <button type="button" className="action" onClick={() => void act('/api/members/approve', person.email)}>
@@ -360,6 +362,7 @@ function Meetings({ role }: { role: string }) {
   const [detail, setDetail] = useState<MeetingDetail | null>(null)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
+  const [round, setRound] = useState('1')
   const [startsAt, setStartsAt] = useState('')
   const [location, setLocation] = useState('')
   const [onlineUrl, setOnlineUrl] = useState('')
@@ -392,9 +395,11 @@ function Meetings({ role }: { role: string }) {
   }, [])
 
   function startCreate() {
+    const rounds = [...(list?.upcoming ?? []), ...(list?.past ?? [])].map((meeting) => meeting.round)
     setDetail(null)
     setEditing(true)
     setTitle('')
+    setRound(String(rounds.length ? Math.max(...rounds) + 1 : 1))
     setStartsAt('')
     setLocation('')
     setOnlineUrl('')
@@ -404,6 +409,7 @@ function Meetings({ role }: { role: string }) {
   function startEdit(meeting: MeetingDetail) {
     setEditing(true)
     setTitle(meeting.title)
+    setRound(String(meeting.round))
     setStartsAt(meeting.starts_at)
     setLocation(meeting.location ?? '')
     setOnlineUrl(meeting.online_url ?? '')
@@ -416,6 +422,7 @@ function Meetings({ role }: { role: string }) {
     try {
       const body = JSON.stringify({
         title,
+        round: Number(round),
         starts_at: startsAt,
         location,
         online_url: onlineUrl,
@@ -485,6 +492,17 @@ function Meetings({ role }: { role: string }) {
       <form className="meeting-form" onSubmit={(event) => void save(event)}>
         <h2>{detail ? '회의 수정' : '회의 만들기'}</h2>
         <label>
+          차수
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={round}
+            onChange={(event) => setRound(event.target.value)}
+            required
+          />
+        </label>
+        <label>
           주제
           <input value={title} onChange={(event) => setTitle(event.target.value)} required />
         </label>
@@ -533,7 +551,7 @@ function Meetings({ role }: { role: string }) {
           목록
         </button>
         <h2>
-          제{detail.round}회 {detail.title}
+          제{detail.round}차 {detail.title}
         </h2>
         <p>{dday(detail.starts_at)}</p>
         <p>{detail.starts_at.replace('T', ' ')}</p>
@@ -642,9 +660,11 @@ function MeetingRows({
       {meetings.map((meeting) => (
         <button key={meeting.id} type="button" className="meeting-row" onClick={() => onOpen(meeting.id)}>
           <span>
-            {dday(meeting.starts_at)} 제{meeting.round}회
+            {dday(meeting.starts_at)}
           </span>
-          <span>{meeting.title}</span>
+          <span>
+            제{meeting.round}차 {meeting.title}
+          </span>
           <span>
             참석 {meeting.yes_count}/{total}
           </span>
@@ -681,6 +701,7 @@ const agendaStatusLabel: Record<string, string> = {
 function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [items, setItems] = useState<AgendaItem[]>([])
   const [uploadIds, setUploadIds] = useState<string[]>([])
+  const [slideAgendaIds, setSlideAgendaIds] = useState<string[]>([])
   const [people, setPeople] = useState<ListedMember[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -699,10 +720,12 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
       fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' }),
     ])
     if (agendaRes.ok) setItems((await agendaRes.json()) as AgendaItem[])
-    if (slideRes.ok) {
-      const data = (await slideRes.json()) as SlideList
-      setUploadIds(data.upload_agenda_ids)
-    }
+    if (slideRes.ok) rememberSlides((await slideRes.json()) as SlideList)
+  }
+
+  function rememberSlides(data: SlideList) {
+    setUploadIds(data.upload_agenda_ids)
+    setSlideAgendaIds(data.slides.map((slide) => slide.agenda_id))
   }
 
   useEffect(() => {
@@ -716,7 +739,7 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
       .then((data) => {
-        if (!cancelled && data) setUploadIds(data.upload_agenda_ids)
+        if (!cancelled && data) rememberSlides(data)
       })
       .catch(() => {})
     return () => {
@@ -724,7 +747,8 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     }
   }, [meetingId])
 
-  function pickFile(agendaId: string) {
+  function pickFile(agendaId: string, replacing: boolean) {
+    if (replacing && !window.confirm('기존 자료를 교체합니다')) return
     pendingAgenda.current = agendaId
     fileRef.current?.click()
   }
@@ -738,11 +762,12 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     if (file.size > 50 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.pdf')) return
     const body = new FormData()
     body.set('file', file)
-    await fetch(`/api/meetings/${meetingId}/agendas/${agendaId}/slides`, {
+    const res = await fetch(`/api/meetings/${meetingId}/agendas/${agendaId}/slides`, {
       method: 'POST',
       cache: 'no-store',
       body,
     })
+    if (res.ok) await load()
   }
 
   async function loadPeople() {
@@ -907,8 +932,12 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
               ) : null}
               {uploadIds.includes(item.id) ? (
                 <div className="meeting-actions">
-                  <button type="button" className="action" onClick={() => pickFile(item.id)}>
-                    자료 올리기
+                  <button
+                    type="button"
+                    className="action"
+                    onClick={() => pickFile(item.id, slideAgendaIds.includes(item.id))}
+                  >
+                    {slideAgendaIds.includes(item.id) ? '자료 다시 올리기(교체)' : '자료 올리기'}
                   </button>
                 </div>
               ) : null}

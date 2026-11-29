@@ -70,10 +70,18 @@ export const onRequestPut = async (context: {
 
   await context.env.DB.prepare(
     `UPDATE meetings
-     SET title = ?, starts_at = ?, location = ?, online_url = ?, description = ?
+     SET round = ?, title = ?, starts_at = ?, location = ?, online_url = ?, description = ?
      WHERE id = ?`,
   )
-    .bind(input.title, input.starts_at, input.location, input.online_url, input.description, id)
+    .bind(
+      String(input.round),
+      input.title,
+      input.starts_at,
+      input.location,
+      input.online_url,
+      input.description,
+      id,
+    )
     .run()
 
   return json({ ok: true })
@@ -96,6 +104,7 @@ export const onRequestDelete = async (context: {
 }
 
 async function readMeeting(request: Request): Promise<{
+  round: number
   title: string
   starts_at: string
   location: string | null
@@ -108,7 +117,8 @@ async function readMeeting(request: Request): Promise<{
     const record = body as Record<string, unknown>
     const title = typeof record.title === 'string' ? record.title.trim() : ''
     const starts_at = typeof record.starts_at === 'string' ? record.starts_at.trim() : ''
-    if (!title || !starts_at) return null
+    const round = typeof record.round === 'number' ? record.round : Number(record.round)
+    if (!title || !starts_at || !Number.isInteger(round) || round < 1) return null
     const optional = (key: string) => {
       const value = record[key]
       if (typeof value !== 'string') return null
@@ -116,6 +126,7 @@ async function readMeeting(request: Request): Promise<{
       return trimmed ? trimmed : null
     }
     return {
+      round,
       title,
       starts_at,
       location: optional('location'),
