@@ -338,6 +338,38 @@ button {
   font: inherit;
 }
 
+.slide-open {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.viewer-page {
+  width: 100%;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #d5dee2;
+  border-radius: 12px;
+}
+
+.viewer-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;

@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 
 const sections = [
   '홈',
@@ -596,6 +597,8 @@ function Meetings({ role }: { role: string }) {
         </div>
         {tab === '안건' ? (
           <Agendas meetingId={detail.id} chair={chair} />
+        ) : tab === '자료' ? (
+          <Slides meetingId={detail.id} chair={chair} />
         ) : (
           <p className="pending">준비 중</p>
         )}
@@ -674,6 +677,7 @@ const agendaStatusLabel: Record<string, string> = {
 
 function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [items, setItems] = useState<AgendaItem[]>([])
+  const [uploadIds, setUploadIds] = useState<string[]>([])
   const [people, setPeople] = useState<ListedMember[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -683,10 +687,19 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [kind, setKind] = useState('report')
   const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const pendingAgenda = useRef<string | null>(null)
 
   async function load() {
-    const res = await fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' })
-    if (res.ok) setItems((await res.json()) as AgendaItem[])
+    const [agendaRes, slideRes] = await Promise.all([
+      fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' }),
+      fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' }),
+    ])
+    if (agendaRes.ok) setItems((await agendaRes.json()) as AgendaItem[])
+    if (slideRes.ok) {
+      const data = (await slideRes.json()) as SlideList
+      setUploadIds(data.upload_agenda_ids)
+    }
   }
 
   useEffect(() => {
@@ -697,10 +710,37 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
         if (!cancelled) setItems(rows)
       })
       .catch(() => {})
+    fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
+      .then((data) => {
+        if (!cancelled && data) setUploadIds(data.upload_agenda_ids)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [meetingId])
+
+  function pickFile(agendaId: string) {
+    pendingAgenda.current = agendaId
+    fileRef.current?.click()
+  }
+
+  async function onFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    const agendaId = pendingAgenda.current
+    pendingAgenda.current = null
+    if (!file || !agendaId) return
+    if (file.size > 50 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.pdf')) return
+    const body = new FormData()
+    body.set('file', file)
+    await fetch(`/api/meetings/${meetingId}/agendas/${agendaId}/slides`, {
+      method: 'POST',
+      cache: 'no-store',
+      body,
+    })
+  }
 
   async function loadPeople() {
     if (people.length > 0) return
@@ -779,6 +819,13 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
 
   return (
     <div className="agendas">
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        hidden
+        onChange={(event) => void onFile(event)}
+      />
       {items.map((item, index) => (
         <article className="agenda" key={item.id}>
           {editingId === item.id ? (
@@ -853,6 +900,13 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
                       다음 회의로 넘기기
                     </button>
                   ) : null}
+                </div>
+              ) : null}
+              {uploadIds.includes(item.id) ? (
+                <div className="meeting-actions">
+                  <button type="button" className="action" onClick={() => pickFile(item.id)}>
+                    자료 올리기
+                  </button>
                 </div>
               ) : null}
             </>
@@ -967,6 +1021,207 @@ function AgendaForm({
         </button>
       </div>
     </form>
+  )
+}
+
+type SlideItem = {
+  id: string
+  agenda_id: string
+  agenda_title: string
+  order_no: number
+  file_name: string
+  size: number
+  page_count: number
+  can_delete: boolean
+}
+
+type SlideList = {
+  slides: SlideItem[]
+  upload_agenda_ids: string[]
+}
+
+function Slides({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+  const [slides, setSlides] = useState<SlideItem[]>([])
+  const [open, setOpen] = useState<SlideItem | null>(null)
+
+  async function load() {
+    const res = await fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as SlideList
+    setSlides(data.slides)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
+      .then((data) => {
+        if (!cancelled && data) setSlides(data.slides)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+
+  async function remove(slideId: string) {
+    const res = await fetch(`/api/meetings/${meetingId}/slides/${slideId}`, {
+      method: 'DELETE',
+      cache: 'no-store',
+    })
+    if (res.ok) await load()
+  }
+
+  if (open) {
+    return <PdfViewer meetingId={meetingId} slide={open} chair={chair} onClose={() => setOpen(null)} />
+  }
+
+  return (
+    <div className="agendas">
+      {slides.map((slide) => (
+        <article className="agenda" key={slide.id}>
+          <button type="button" className="slide-open" onClick={() => setOpen(slide)}>
+            {slide.agenda_title} · {slide.file_name}
+          </button>
+          {slide.can_delete ? (
+            <div className="meeting-actions">
+              <button type="button" className="action secondary" onClick={() => void remove(slide.id)}>
+                삭제
+              </button>
+            </div>
+          ) : null}
+        </article>
+      ))}
+    </div>
+  )
+}
+
+function PdfViewer({
+  meetingId,
+  slide,
+  chair,
+  onClose,
+}: {
+  meetingId: string
+  slide: SlideItem
+  chair: boolean
+  onClose: () => void
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  const [page, setPage] = useState(1)
+  const [pageCount, setPageCount] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    let loaded: PDFDocumentProxy | null = null
+    fetch(`/api/meetings/${meetingId}/slides/${slide.id}`, { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('pdf')
+        return new Uint8Array(await res.arrayBuffer())
+      })
+      .then(async (data) => {
+        const pdfjs = await import('pdfjs-dist')
+        const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+        pdfjs.GlobalWorkerOptions.workerSrc = worker.default
+        return pdfjs.getDocument({ data }).promise
+      })
+      .then((pdf) => {
+        if (cancelled) {
+          void pdf.cleanup()
+          return
+        }
+        loaded = pdf
+        setDoc(pdf)
+        setPageCount(pdf.numPages)
+        setPage(1)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      void loaded?.cleanup()
+    }
+  }, [meetingId, slide.id])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const frame = canvas?.parentElement
+    if (!doc || !canvas || !frame) return
+    let cancelled = false
+    let task: { cancel: () => void } | null = null
+    const draw = () => {
+      const width = frame.clientWidth || 320
+      void doc.getPage(page).then((pdfPage) => {
+        if (cancelled) return
+        task?.cancel()
+        const ratio = window.devicePixelRatio || 1
+        const base = pdfPage.getViewport({ scale: 1 })
+        const viewport = pdfPage.getViewport({ scale: (width / base.width) * ratio })
+        canvas.width = Math.floor(viewport.width)
+        canvas.height = Math.floor(viewport.height)
+        canvas.style.width = `${width}px`
+        canvas.style.height = `${Math.floor(viewport.height / ratio)}px`
+        const renderTask = pdfPage.render({ canvas, viewport })
+        task = renderTask
+        void renderTask.promise.catch(() => {})
+      })
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(frame)
+    return () => {
+      cancelled = true
+      task?.cancel()
+      observer.disconnect()
+    }
+  }, [doc, page])
+
+  async function download() {
+    const res = await fetch(`/api/meetings/${meetingId}/slides/${slide.id}?download=1`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) return
+    const url = URL.createObjectURL(await res.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = slide.file_name
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="viewer">
+      <div className="meeting-actions">
+        <button type="button" className="action secondary" onClick={onClose}>
+          닫기
+        </button>
+        <button
+          type="button"
+          className="action secondary"
+          disabled={page <= 1}
+          onClick={() => setPage((current) => current - 1)}
+        >
+          이전
+        </button>
+        <button
+          type="button"
+          className="action secondary"
+          disabled={pageCount === 0 || page >= pageCount}
+          onClick={() => setPage((current) => current + 1)}
+        >
+          다음
+        </button>
+        {chair ? (
+          <button type="button" className="action" onClick={() => void download()}>
+            내려받기
+          </button>
+        ) : null}
+      </div>
+      <p>{pageCount ? `${page} / ${pageCount}` : ''}</p>
+      <div className="viewer-page">
+        <canvas ref={canvasRef} />
+      </div>
+    </div>
   )
 }
 
