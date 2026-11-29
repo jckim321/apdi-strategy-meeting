@@ -1,4 +1,5 @@
 import { activeMember, json, type Env } from '../../server/gate.ts'
+import { decisionActual, homeBsc, loadMetrics, seoulYear } from '../../server/bsc.ts'
 import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
 
 type NextRow = {
@@ -134,6 +135,10 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   }
   quality.reverse()
 
+  const bscYear = seoulYear()
+  const bscRows = await loadMetrics(context.env, bscYear)
+  const bsc = homeBsc(bscRows, await decisionActual(context.env))
+
   return json({
     next,
     pending_members: pendingMembers,
@@ -144,6 +149,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     evaluation_meeting_id: evaluationMeetingId,
     execution,
     quality,
+    bsc,
   })
 }
 

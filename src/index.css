@@ -945,6 +945,119 @@ li,
   display: none;
 }
 
+.score-bar i,
+.metric-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.metric-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.metric-line span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.metric-line b,
+.bsc-metric-main b {
+  font-family: var(--font-mono), var(--font-sans);
+}
+
+.strategy {
+  min-width: 0;
+}
+
+.year-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.year-row select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.bsc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.bsc-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--bsc-1);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.bsc-card.tone-2 {
+  border-top-color: var(--bsc-2);
+}
+
+.bsc-card.tone-3 {
+  border-top-color: var(--bsc-3);
+}
+
+.bsc-card.tone-4 {
+  border-top-color: var(--bsc-4);
+}
+
+.bsc-card h2 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.bsc-metric {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bsc-metric-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.metric-bar {
+  grid-column: 1 / -1;
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.bsc-why,
+.bsc-amount {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.bsc-card > .action {
+  margin-top: 8px;
+}
+
 .draft-input {
   display: block;
   width: 100%;
@@ -1589,6 +1702,14 @@ li,
     margin: 6px 0;
     border-radius: 999px;
     background: var(--line);
+  }
+
+  .agenda-upload {
+    flex-basis: 100%;
+  }
+
+  .bsc-grid {
+    grid-template-columns: 1fr;
   }
 
   .score-tile {

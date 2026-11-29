@@ -51,6 +51,7 @@ type HomeData = {
   evaluation_meeting_id: string | null
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
+  bsc?: { perspective: string; score: number | null; metrics: { name: string; rate: number | null }[] }[]
 }
 type EvalAgenda = { id: string; title: string }
 type EvalVote = { agenda_id: string; title: string | null; votes: number }
@@ -152,10 +153,10 @@ function countdownOf(startsAt: string, now: Date) {
 }
 
 const perspectives = [
-  { name: '재무', tone: 'tone-1' },
-  { name: '고객', tone: 'tone-2' },
-  { name: '내부 프로세스', tone: 'tone-3' },
-  { name: '학습·성장', tone: 'tone-4' },
+  { key: 'financial', name: '재무', tone: 'tone-1' },
+  { key: 'customer', name: '고객', tone: 'tone-2' },
+  { key: 'process', name: '내부 프로세스', tone: 'tone-3' },
+  { key: 'growth', name: '학습·성장', tone: 'tone-4' },
 ]
 
 function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
@@ -483,15 +484,38 @@ function CommandHome({
               </button>
             </div>
             <div className="score-grid">
-              {perspectives.map((item) => (
-                <article key={item.name} className={`score-tile ${item.tone}`}>
-                  <h3>{item.name}</h3>
-                  <Ring />
-                  <p className="score-plain num">—</p>
-                  <span className="score-bar" />
-                  <p className="metric-missing">지표 미설정</p>
-                </article>
-              ))}
+              {perspectives.map((item) => {
+                const group = home?.bsc?.find((row) => row.perspective === item.key)
+                const score = group?.score
+                const ready = score != null
+                return (
+                  <article key={item.name} className={`score-tile ${item.tone}`}>
+                    <h3>{item.name}</h3>
+                    {ready ? (
+                      <>
+                        <Ring tone={item.tone} rate={score} />
+                        <p className="score-plain num">{score}%</p>
+                        <span className="score-bar">
+                          <i style={{ width: `${Math.min(100, score)}%` }} />
+                        </span>
+                        {group?.metrics.map((metric) => (
+                          <p key={metric.name} className="metric-line">
+                            <span>{metric.name}</span>
+                            <b>{metric.rate == null ? '—' : `${metric.rate}%`}</b>
+                          </p>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        <Ring />
+                        <p className="score-plain num">—</p>
+                        <span className="score-bar" />
+                        <p className="metric-missing">지표 미설정</p>
+                      </>
+                    )}
+                  </article>
+                )
+              })}
             </div>
             <p className="strategy-map">
               <span className="tone-4">학습·성장</span>
@@ -705,7 +729,13 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               <h1>{section}</h1>
               <ThemeSwitch theme={theme} onTheme={onTheme} />
             </div>
-            {section === '위원' ? <ChairAdmin /> : <p className="pending">준비 중</p>}
+            {section === '위원' ? (
+              <ChairAdmin />
+            ) : section === '전략' ? (
+              <StrategyBoard chair={role === 'chair'} />
+            ) : (
+              <p className="pending">준비 중</p>
+            )}
           </>
         )}
         </main>
@@ -1552,66 +1582,68 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
                 {item.order_no} · {item.title} · {item.presenter_name ?? '—'} · {item.minutes}분 ·{' '}
                 {kindLabel[item.kind]} · {agendaStatusLabel[item.status]}
               </p>
-              {chair ? (
+              {chair || uploadIds.includes(item.id) ? (
                 <div className="meeting-actions">
-                  <button
-                    type="button"
-                    className="action secondary"
-                    disabled={index === 0}
-                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'up' })}
-                  >
-                    위
-                  </button>
-                  <button
-                    type="button"
-                    className="action secondary"
-                    disabled={index === items.length - 1}
-                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'down' })}
-                  >
-                    아래
-                  </button>
-                  <button type="button" className="action secondary" onClick={() => beginEdit(item)}>
-                    수정
-                  </button>
-                  <button
-                    type="button"
-                    className="action secondary"
-                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}`)}
-                  >
-                    삭제
-                  </button>
-                  {(['pending', 'done', 'parked'] as const).map((status) => (
+                  {chair ? (
+                    <>
+                      <button
+                        type="button"
+                        className="action secondary"
+                        disabled={index === 0}
+                        onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'up' })}
+                      >
+                        위
+                      </button>
+                      <button
+                        type="button"
+                        className="action secondary"
+                        disabled={index === items.length - 1}
+                        onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'down' })}
+                      >
+                        아래
+                      </button>
+                      <button type="button" className="action secondary" onClick={() => beginEdit(item)}>
+                        수정
+                      </button>
+                      <button
+                        type="button"
+                        className="action secondary"
+                        onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}`)}
+                      >
+                        삭제
+                      </button>
+                      {(['pending', 'done', 'parked'] as const).map((status) => (
+                        <button
+                          key={status}
+                          type="button"
+                          className={item.status === status ? 'action' : 'action secondary'}
+                          onClick={() =>
+                            void act(`/api/meetings/${meetingId}/agendas/${item.id}/status`, { status })
+                          }
+                        >
+                          {agendaStatusLabel[status]}
+                        </button>
+                      ))}
+                      {item.status === 'parked' ? (
+                        <button
+                          type="button"
+                          className="action"
+                          onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/carry`, {})}
+                        >
+                          다음 회의로 넘기기
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {uploadIds.includes(item.id) ? (
                     <button
-                      key={status}
                       type="button"
-                      className={item.status === status ? 'action' : 'action secondary'}
-                      onClick={() =>
-                        void act(`/api/meetings/${meetingId}/agendas/${item.id}/status`, { status })
-                      }
+                      className="action agenda-upload"
+                      onClick={() => pickFile(item.id, slideAgendaIds.includes(item.id))}
                     >
-                      {agendaStatusLabel[status]}
-                    </button>
-                  ))}
-                  {item.status === 'parked' ? (
-                    <button
-                      type="button"
-                      className="action"
-                      onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/carry`, {})}
-                    >
-                      다음 회의로 넘기기
+                      {slideAgendaIds.includes(item.id) ? '자료 다시 올리기(교체)' : '자료 올리기'}
                     </button>
                   ) : null}
-                </div>
-              ) : null}
-              {uploadIds.includes(item.id) ? (
-                <div className="meeting-actions">
-                  <button
-                    type="button"
-                    className="action"
-                    onClick={() => pickFile(item.id, slideAgendaIds.includes(item.id))}
-                  >
-                    {slideAgendaIds.includes(item.id) ? '자료 다시 올리기(교체)' : '자료 올리기'}
-                  </button>
                 </div>
               ) : null}
             </>
@@ -2846,24 +2878,33 @@ function AgendaMinutes({
 
 function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaId: string; chair: boolean }) {
   const [slide, setSlide] = useState<SlideItem | null>(null)
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setReady(false)
     setSlide(null)
-    if (!agendaId) return
+    if (!agendaId) {
+      setReady(true)
+      return
+    }
     fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
       .then((data) => {
         if (cancelled) return
         setSlide(data?.slides.find((item) => item.agenda_id === agendaId) ?? null)
+        setReady(true)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setReady(true)
+      })
     return () => {
       cancelled = true
     }
   }, [meetingId, agendaId])
 
-  if (!slide) return null
+  if (!agendaId || !ready) return null
+  if (!slide) return <p className="empty-note">이 안건에 발표 자료가 없습니다</p>
   return <PdfViewer meetingId={meetingId} slide={slide} chair={chair} hideClose onClose={() => {}} />
 }
 
@@ -3952,6 +3993,329 @@ function MeetingRoom({
           )}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+type StrategyMetric = {
+  id: string
+  perspective: string
+  name: string
+  unit: string
+  why: string | null
+  auto_key: string | null
+  sort_no: number
+  rate: number | null
+  show_amount?: number
+  target?: number | null
+  actual?: number | null
+}
+
+type StrategyData = {
+  year: number
+  years: number[]
+  chair: boolean
+  metrics: StrategyMetric[]
+}
+
+function StrategyBoard({ chair }: { chair: boolean }) {
+  const [year, setYear] = useState<number | null>(null)
+  const [data, setData] = useState<StrategyData | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [unit, setUnit] = useState('')
+  const [why, setWhy] = useState('')
+  const [showAmount, setShowAmount] = useState('1')
+  const [target, setTarget] = useState('')
+  const [actual, setActual] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const query = year == null ? '' : `?year=${year}`
+    fetch(`/api/strategy${query}`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as StrategyData) : null))
+      .then((payload) => {
+        if (cancelled || !payload) return
+        setData(payload)
+        setYear((current) => current ?? payload.year)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [year])
+
+  async function reload() {
+    const query = year == null ? '' : `?year=${year}`
+    const res = await fetch(`/api/strategy${query}`, { cache: 'no-store' })
+    if (res.ok) setData((await res.json()) as StrategyData)
+  }
+
+  function beginEdit(metric: StrategyMetric) {
+    setAdding(null)
+    setEditing(metric.id)
+    setName(metric.name)
+    setUnit(metric.unit)
+    setWhy(metric.why ?? '')
+    setShowAmount(String(metric.show_amount ?? 1))
+    setTarget(metric.target == null ? '' : String(metric.target))
+    setActual(metric.actual == null ? '' : String(metric.actual))
+  }
+
+  function beginAdd(perspective: string) {
+    setEditing(null)
+    setAdding(perspective)
+    setName('')
+    setUnit('')
+    setWhy('')
+    setShowAmount(perspective === 'financial' ? '0' : '1')
+    setTarget('')
+    setActual('')
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editing) return
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/strategy/${editing}`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          unit,
+          why,
+          show_amount: Number(showAmount),
+          target: target === '' ? null : Number(target),
+          actual: actual === '' ? null : Number(actual),
+        }),
+      })
+      if (!res.ok) return
+      setEditing(null)
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveAdd(event: FormEvent<HTMLFormElement>, perspective: string) {
+    event.preventDefault()
+    if (year == null) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/strategy', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          year,
+          perspective,
+          name,
+          unit,
+          why,
+          show_amount: Number(showAmount),
+          target: target === '' ? null : Number(target),
+          actual: actual === '' ? null : Number(actual),
+        }),
+      })
+      if (!res.ok) return
+      setAdding(null)
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function move(id: string, direction: 'up' | 'down') {
+    const res = await fetch(`/api/strategy/${id}/move`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ direction }),
+    })
+    if (res.ok) await reload()
+  }
+
+  async function remove(id: string) {
+    const res = await fetch(`/api/strategy/${id}`, { method: 'DELETE', cache: 'no-store' })
+    if (res.ok) await reload()
+  }
+
+  const years = data?.years ?? []
+  const metrics = data?.metrics ?? []
+
+  return (
+    <div className="strategy">
+      <label className="year-row">
+        연도
+        <select
+          value={year ?? ''}
+          onChange={(event) => {
+            setEditing(null)
+            setAdding(null)
+            setYear(Number(event.target.value))
+          }}
+        >
+          {years.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="bsc-grid">
+        {perspectives.map((item) => {
+          const rows = metrics.filter((metric) => metric.perspective === item.key)
+          return (
+            <section key={item.key} className={`bsc-card ${item.tone}`}>
+              <h2>{item.name}</h2>
+              {rows.map((metric, index) => {
+                const width = metric.rate == null ? 0 : Math.min(100, metric.rate)
+                const auto = metric.auto_key === 'decision_rate'
+                return (
+                  <article key={metric.id} className="bsc-metric">
+                    <button
+                      type="button"
+                      className="bsc-metric-main"
+                      aria-expanded={openId === metric.id}
+                      onClick={() => setOpenId((current) => (current === metric.id ? null : metric.id))}
+                    >
+                      <span>{metric.name}</span>
+                      <b className="num">{metric.rate == null ? '—' : `${metric.rate}%`}</b>
+                      <span className="metric-bar">
+                        <i style={{ width: `${width}%` }} />
+                      </span>
+                    </button>
+                    {openId === metric.id ? <p className="bsc-why">{metric.why || '—'}</p> : null}
+                    {'target' in metric ? (
+                      <p className="bsc-amount">
+                        목표 {metric.target ?? '—'}
+                        {metric.unit} · 실적 {metric.actual ?? '—'}
+                        {metric.unit}
+                      </p>
+                    ) : null}
+                    {chair && editing === metric.id ? (
+                      <form className="meeting-form" onSubmit={(event) => void saveEdit(event)}>
+                        <label>
+                          이름
+                          <input value={name} onChange={(event) => setName(event.target.value)} required />
+                        </label>
+                        <label>
+                          단위
+                          <input value={unit} onChange={(event) => setUnit(event.target.value)} required />
+                        </label>
+                        <label>
+                          왜 중요한가
+                          <input value={why} onChange={(event) => setWhy(event.target.value)} />
+                        </label>
+                        <label>
+                          금액 공개
+                          <select value={showAmount} onChange={(event) => setShowAmount(event.target.value)}>
+                            <option value="1">공개</option>
+                            <option value="0">숨김</option>
+                          </select>
+                        </label>
+                        <label>
+                          목표
+                          <input value={target} onChange={(event) => setTarget(event.target.value)} inputMode="decimal" />
+                        </label>
+                        {auto ? null : (
+                          <label>
+                            실적
+                            <input value={actual} onChange={(event) => setActual(event.target.value)} inputMode="decimal" />
+                          </label>
+                        )}
+                        <div className="meeting-actions">
+                          <button type="submit" className="action" disabled={busy}>
+                            저장
+                          </button>
+                          <button type="button" className="action secondary" onClick={() => setEditing(null)}>
+                            취소
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                    {chair && editing !== metric.id ? (
+                      <div className="meeting-actions">
+                        <button
+                          type="button"
+                          className="action secondary"
+                          disabled={index === 0}
+                          onClick={() => void move(metric.id, 'up')}
+                        >
+                          위
+                        </button>
+                        <button
+                          type="button"
+                          className="action secondary"
+                          disabled={index === rows.length - 1}
+                          onClick={() => void move(metric.id, 'down')}
+                        >
+                          아래
+                        </button>
+                        <button type="button" className="action secondary" onClick={() => beginEdit(metric)}>
+                          수정
+                        </button>
+                        <button type="button" className="action secondary" onClick={() => void remove(metric.id)}>
+                          삭제
+                        </button>
+                      </div>
+                    ) : null}
+                  </article>
+                )
+              })}
+              {chair && adding === item.key ? (
+                <form className="meeting-form" onSubmit={(event) => void saveAdd(event, item.key)}>
+                  <label>
+                    이름
+                    <input value={name} onChange={(event) => setName(event.target.value)} required />
+                  </label>
+                  <label>
+                    단위
+                    <input value={unit} onChange={(event) => setUnit(event.target.value)} required />
+                  </label>
+                  <label>
+                    왜 중요한가
+                    <input value={why} onChange={(event) => setWhy(event.target.value)} />
+                  </label>
+                  <label>
+                    금액 공개
+                    <select value={showAmount} onChange={(event) => setShowAmount(event.target.value)}>
+                      <option value="1">공개</option>
+                      <option value="0">숨김</option>
+                    </select>
+                  </label>
+                  <label>
+                    목표
+                    <input value={target} onChange={(event) => setTarget(event.target.value)} inputMode="decimal" />
+                  </label>
+                  <label>
+                    실적
+                    <input value={actual} onChange={(event) => setActual(event.target.value)} inputMode="decimal" />
+                  </label>
+                  <div className="meeting-actions">
+                    <button type="submit" className="action" disabled={busy}>
+                      저장
+                    </button>
+                    <button type="button" className="action secondary" onClick={() => setAdding(null)}>
+                      취소
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+              {chair && adding !== item.key && editing == null ? (
+                <button type="button" className="action" onClick={() => beginAdd(item.key)}>
+                  지표 추가
+                </button>
+              ) : null}
+            </section>
+          )
+        })}
+      </div>
     </div>
   )
 }
