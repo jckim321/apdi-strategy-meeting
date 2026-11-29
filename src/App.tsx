@@ -14,6 +14,50 @@ type Gate = 'loading' | 'denied' | 'ready'
 type JoinView = 'loading' | 'invalid' | 'form' | 'waiting' | 'active' | 'blocked'
 type PendingPerson = { email: string; name: string; phone: string | null }
 type ListedMember = { email: string; name: string; role: string; status: string }
+type MeetingItem = {
+  id: string
+  round: number
+  title: string
+  starts_at: string
+  location: string | null
+  online_url: string | null
+  description: string | null
+  status: string
+  yes_count: number
+}
+type MeetingList = {
+  total: number
+  upcoming: MeetingItem[]
+  past: MeetingItem[]
+}
+type MeetingDetail = MeetingItem & { total: number; mine: 'yes' | 'no' | null }
+
+const meetingTabs = ['안건', '자료', '회의록', '평가'] as const
+const statusLabel: Record<string, string> = {
+  scheduled: '예정',
+  live: '진행 중',
+  ended: '종료',
+}
+
+function dday(startsAt: string) {
+  const start = new Date(startsAt)
+  const today = new Date()
+  const startDay = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())
+  const todayDay = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+  const diff = Math.round((startDay - todayDay) / 86400000)
+  if (diff === 0) return 'D-Day'
+  if (diff > 0) return `D-${diff}`
+  return `D+${-diff}`
+}
+
+function nextScheduled(list: MeetingList | null) {
+  if (!list) return null
+  return (
+    list.upcoming
+      .filter((meeting) => meeting.status === 'scheduled')
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0] ?? null
+  )
+}
 
 const joinNotice =
   '카카오톡에서 여셨다면 오른쪽 위 메뉴 → 다른 브라우저로 열기 후 홈 화면에 추가해 주세요.'
@@ -35,6 +79,7 @@ function HomeScreen() {
   const [section, setSection] = useState<Section>('홈')
   const [menuOpen, setMenuOpen] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
+  const [nextMeeting, setNextMeeting] = useState<(MeetingItem & { total: number }) | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -83,6 +128,22 @@ function HomeScreen() {
       cancelled = true
     }
   }, [role, section])
+
+  useEffect(() => {
+    if (gate !== 'ready' || section !== '홈') return
+    let cancelled = false
+    fetch('/api/meetings', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null))
+      .then((list) => {
+        if (cancelled) return
+        const next = nextScheduled(list)
+        setNextMeeting(next && list ? { ...next, total: list.total } : null)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [gate, section])
 
   if (gate === 'loading') return <main />
 
@@ -141,11 +202,24 @@ function HomeScreen() {
               <p className="waiting-count">가입 승인 대기 {pendingCount}명</p>
             ) : null}
             <div className="cards">
-              <section className="card" />
+              <section className="card">
+                {nextMeeting ? (
+                  <div className="card-body">
+                    <p className="card-dday">{dday(nextMeeting.starts_at)}</p>
+                    <p>제{nextMeeting.round}회</p>
+                    <p>{nextMeeting.title}</p>
+                    <p>
+                      참석 {nextMeeting.yes_count}/{nextMeeting.total}
+                    </p>
+                  </div>
+                ) : null}
+              </section>
               <section className="card" />
               <section className="card" />
             </div>
           </>
+        ) : section === '회의' ? (
+          <Meetings role={role} />
         ) : section === '위원 관리' ? (
           <ChairAdmin />
         ) : (
@@ -276,6 +350,296 @@ function ChairAdmin() {
           ))}
         </div>
       </section>
+    </div>
+  )
+}
+
+function Meetings({ role }: { role: string }) {
+  const [list, setList] = useState<MeetingList | null>(null)
+  const [detail, setDetail] = useState<MeetingDetail | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState('')
+  const [startsAt, setStartsAt] = useState('')
+  const [location, setLocation] = useState('')
+  const [onlineUrl, setOnlineUrl] = useState('')
+  const [description, setDescription] = useState('')
+  const [tab, setTab] = useState<(typeof meetingTabs)[number]>('안건')
+  const [busy, setBusy] = useState(false)
+  const chair = role === 'chair'
+
+  async function loadList() {
+    const res = await fetch('/api/meetings', { cache: 'no-store' })
+    if (res.ok) setList((await res.json()) as MeetingList)
+  }
+
+  async function loadDetail(id: string) {
+    const res = await fetch(`/api/meetings/${id}`, { cache: 'no-store' })
+    if (res.ok) setDetail((await res.json()) as MeetingDetail)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/meetings', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null))
+      .then((data) => {
+        if (!cancelled && data) setList(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function startCreate() {
+    setDetail(null)
+    setEditing(true)
+    setTitle('')
+    setStartsAt('')
+    setLocation('')
+    setOnlineUrl('')
+    setDescription('')
+  }
+
+  function startEdit(meeting: MeetingDetail) {
+    setEditing(true)
+    setTitle(meeting.title)
+    setStartsAt(meeting.starts_at)
+    setLocation(meeting.location ?? '')
+    setOnlineUrl(meeting.online_url ?? '')
+    setDescription(meeting.description ?? '')
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const body = JSON.stringify({
+        title,
+        starts_at: startsAt,
+        location,
+        online_url: onlineUrl,
+        description,
+      })
+      const res = detail
+        ? await fetch(`/api/meetings/${detail.id}`, {
+            method: 'PUT',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+        : await fetch('/api/meetings', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+      if (!res.ok) return
+      setEditing(false)
+      await loadList()
+      if (detail) await loadDetail(detail.id)
+      else {
+        const created = (await res.json()) as MeetingItem
+        await loadDetail(created.id)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeMeeting() {
+    if (!detail) return
+    const res = await fetch(`/api/meetings/${detail.id}`, { method: 'DELETE', cache: 'no-store' })
+    if (!res.ok) return
+    setDetail(null)
+    setEditing(false)
+    await loadList()
+  }
+
+  async function changeStatus(status: string) {
+    if (!detail) return
+    const res = await fetch(`/api/meetings/${detail.id}/status`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    })
+    if (!res.ok) return
+    await loadDetail(detail.id)
+    await loadList()
+  }
+
+  async function respond(response: 'yes' | 'no') {
+    if (!detail) return
+    const res = await fetch(`/api/meetings/${detail.id}/attendance`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ response }),
+    })
+    if (res.ok) await loadDetail(detail.id)
+  }
+
+  if (editing) {
+    return (
+      <form className="meeting-form" onSubmit={(event) => void save(event)}>
+        <h2>{detail ? '회의 수정' : '회의 만들기'}</h2>
+        <label>
+          주제
+          <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+        </label>
+        <label>
+          일시
+          <input
+            type="datetime-local"
+            value={startsAt}
+            onChange={(event) => setStartsAt(event.target.value)}
+            required
+          />
+        </label>
+        <label>
+          장소
+          <input value={location} onChange={(event) => setLocation(event.target.value)} />
+        </label>
+        <label>
+          온라인 링크
+          <input value={onlineUrl} onChange={(event) => setOnlineUrl(event.target.value)} />
+        </label>
+        <label>
+          설명
+          <textarea value={description} onChange={(event) => setDescription(event.target.value)} />
+        </label>
+        <div className="meeting-actions">
+          <button type="submit" className="action" disabled={busy}>
+            저장
+          </button>
+          <button
+            type="button"
+            className="action secondary"
+            onClick={() => setEditing(false)}
+          >
+            취소
+          </button>
+        </div>
+      </form>
+    )
+  }
+
+  if (detail && list) {
+    return (
+      <div className="meeting">
+        <button type="button" className="action secondary" onClick={() => setDetail(null)}>
+          목록
+        </button>
+        <h2>
+          제{detail.round}회 {detail.title}
+        </h2>
+        <p>{dday(detail.starts_at)}</p>
+        <p>{detail.starts_at.replace('T', ' ')}</p>
+        {detail.location ? <p>{detail.location}</p> : null}
+        {detail.online_url ? (
+          <p>
+            <a href={detail.online_url}>{detail.online_url}</a>
+          </p>
+        ) : null}
+        {detail.description ? <p>{detail.description}</p> : null}
+        <p>{statusLabel[detail.status] ?? detail.status}</p>
+        <p>
+          참석 {detail.yes_count}/{detail.total}
+        </p>
+        <div className="meeting-actions">
+          <button
+            type="button"
+            className={detail.mine === 'yes' ? 'action' : 'action secondary'}
+            onClick={() => void respond('yes')}
+          >
+            참석
+          </button>
+          <button
+            type="button"
+            className={detail.mine === 'no' ? 'action' : 'action secondary'}
+            onClick={() => void respond('no')}
+          >
+            불참
+          </button>
+        </div>
+        {chair ? (
+          <div className="meeting-actions">
+            <button type="button" className="action secondary" onClick={() => startEdit(detail)}>
+              수정
+            </button>
+            <button type="button" className="action secondary" onClick={() => void removeMeeting()}>
+              삭제
+            </button>
+            {(['scheduled', 'live', 'ended'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                className={detail.status === status ? 'action' : 'action secondary'}
+                onClick={() => void changeStatus(status)}
+              >
+                {statusLabel[status]}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="tabs">
+          {meetingTabs.map((item) => (
+            <button
+              key={item}
+              type="button"
+              aria-current={tab === item ? 'page' : undefined}
+              onClick={() => setTab(item)}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        <p className="pending">준비 중</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="meeting">
+      {chair ? (
+        <button type="button" className="action" onClick={startCreate}>
+          회의 만들기
+        </button>
+      ) : null}
+      <section>
+        <h2>다가오는 회의</h2>
+        <MeetingRows meetings={list?.upcoming ?? []} total={list?.total ?? 0} onOpen={(id) => void loadDetail(id)} />
+      </section>
+      <section>
+        <h2>지난 회의</h2>
+        <MeetingRows meetings={list?.past ?? []} total={list?.total ?? 0} onOpen={(id) => void loadDetail(id)} />
+      </section>
+    </div>
+  )
+}
+
+function MeetingRows({
+  meetings,
+  total,
+  onOpen,
+}: {
+  meetings: MeetingItem[]
+  total: number
+  onOpen: (id: string) => void
+}) {
+  return (
+    <div className="people">
+      {meetings.map((meeting) => (
+        <button key={meeting.id} type="button" className="meeting-row" onClick={() => onOpen(meeting.id)}>
+          <span>
+            {dday(meeting.starts_at)} 제{meeting.round}회
+          </span>
+          <span>{meeting.title}</span>
+          <span>
+            참석 {meeting.yes_count}/{total}
+          </span>
+        </button>
+      ))}
     </div>
   )
 }

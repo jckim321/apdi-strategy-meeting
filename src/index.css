@@ -222,6 +222,95 @@ button {
   font: inherit;
 }
 
+.card-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card-body p,
+.card-dday {
+  margin: 0;
+}
+
+.card-dday {
+  color: #0b6e79;
+  font-weight: 650;
+}
+
+.meeting,
+.meeting-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 720px;
+}
+
+.meeting h2,
+.meeting-form h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.meeting p {
+  margin: 0;
+}
+
+.meeting-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #d5dee2;
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.meeting-form label,
+.meeting-form input,
+.meeting-form textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+}
+
+.meeting-form input,
+.meeting-form textarea {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid #d5dee2;
+  border-radius: 8px;
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tabs button {
+  background: #fff;
+  border: 1px solid #d5dee2;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.tabs button[aria-current='page'] {
+  background: #0b6e79;
+  border-color: #0b6e79;
+  color: #fff;
+}
+
+.meeting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;
@@ -270,7 +359,8 @@ button {
   }
 
   .person,
-  .link-line {
+  .link-line,
+  .meeting-row {
     flex-direction: column;
     align-items: stretch;
   }
