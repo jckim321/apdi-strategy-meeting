@@ -1,4 +1,5 @@
 import { activeMember, json, requireChair, type Env } from '../../../../../server/gate.ts'
+import { scheduleTranscription, type AiEnv } from '../../../../../server/ai.ts'
 
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024
 
@@ -123,8 +124,9 @@ export const onRequestGet = async (context: {
 
 export const onRequestPost = async (context: {
   request: Request
-  env: AudioEnv
+  env: AudioEnv & AiEnv
   params: { id?: string | string[] }
+  waitUntil: (promise: Promise<unknown>) => void
 }): Promise<Response> => {
   const meetingId = routeParam(context.params, 'id')
   if (!meetingId) return json(null, 400)
@@ -158,6 +160,7 @@ export const onRequestPost = async (context: {
     await context.env.SLIDES.put(existing.file_key, bytes, {
       httpMetadata: { contentType: 'audio/webm' },
     })
+    scheduleTranscription(context, context.env, id)
     return json({ id, seq: existing.seq })
   }
 
@@ -174,6 +177,7 @@ export const onRequestPost = async (context: {
       )
         .bind(id, meetingId, agendaId, String(seq), fileKey, startedAt, String(duration))
         .run()
+      scheduleTranscription(context, context.env, id)
       return json({ id, seq })
     } catch {
       await context.env.SLIDES.delete(fileKey)

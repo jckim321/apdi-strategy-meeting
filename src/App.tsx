@@ -1267,13 +1267,51 @@ const actionStatusLabel: Record<string, string> = {
   delayed: '지연',
 }
 
+type AiDraft = {
+  id: string
+  agenda_id: string
+  kind: string
+  content: string
+  owner_email: string | null
+  owner_name: string | null
+  due_date: string | null
+  state: string
+}
+type TranscriptItem = {
+  recording_id: string
+  seq: number
+  agenda_id: string | null
+  text: string | null
+  retry: boolean
+}
+
+const draftKindLabel: Record<string, string> = {
+  summary: '요점',
+  decision: '결정 후보',
+  action: '실행과제 후보',
+  unresolved: '미결 사항',
+}
+const quotaMessage = '오늘 AI 사용 한도에 도달했습니다'
+
 function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null)
+  const [drafts, setDrafts] = useState<AiDraft[]>([])
+  const [transcripts, setTranscripts] = useState<TranscriptItem[]>([])
   const [busy, setBusy] = useState(false)
+  const [aiNotice, setAiNotice] = useState('')
 
   async function load() {
     const res = await fetch(`/api/meetings/${meetingId}/minutes`, { cache: 'no-store' })
     if (res.ok) setDoc((await res.json()) as MinutesDoc)
+    await loadDrafts()
+  }
+
+  async function loadDrafts() {
+    const res = await fetch(`/api/meetings/${meetingId}/ai-drafts`, { cache: 'no-store' })
+    if (res.ok) {
+      const data = (await res.json()) as { drafts: AiDraft[] }
+      setDrafts(data.drafts)
+    }
   }
 
   useEffect(() => {
@@ -1284,10 +1322,51 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
         if (!cancelled && data) setDoc(data)
       })
       .catch(() => {})
+    fetch(`/api/meetings/${meetingId}/ai-drafts`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { drafts: AiDraft[] }) : null))
+      .then((data) => {
+        if (!cancelled && data) setDrafts(data.drafts)
+      })
+      .catch(() => {})
+    if (chair) {
+      const timer = window.setInterval(() => {
+        void fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
+          .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
+          .then((data) => {
+            if (!cancelled && data) setTranscripts(data.items)
+          })
+          .catch(() => {})
+      }, 5000)
+      void fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
+        .then((data) => {
+          if (!cancelled && data) setTranscripts(data.items)
+        })
+        .catch(() => {})
+      return () => {
+        cancelled = true
+        window.clearInterval(timer)
+      }
+    }
     return () => {
       cancelled = true
     }
-  }, [meetingId])
+  }, [meetingId, chair])
+
+  async function makeDrafts() {
+    setBusy(true)
+    setAiNotice('')
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/ai-drafts`, { method: 'POST', cache: 'no-store' })
+      if (res.status === 429) {
+        setAiNotice(quotaMessage)
+        return
+      }
+      if (res.ok) await loadDrafts()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function setStatus(status: 'draft' | 'confirmed') {
     setBusy(true)
@@ -1311,14 +1390,25 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     <div className="agendas">
       {doc.status === 'confirmed' ? <p>확정</p> : null}
       {chair ? (
-        <button
-          type="button"
-          className="action"
-          disabled={busy}
-          onClick={() => void setStatus(doc.status === 'confirmed' ? 'draft' : 'confirmed')}
-        >
-          {doc.status === 'confirmed' ? '다시 열기' : '회의록 확정'}
-        </button>
+        <div className="meeting-actions">
+          <button
+            type="button"
+            className="action"
+            disabled={busy}
+            onClick={() => void setStatus(doc.status === 'confirmed' ? 'draft' : 'confirmed')}
+          >
+            {doc.status === 'confirmed' ? '다시 열기' : '회의록 확정'}
+          </button>
+          <button type="button" className="action" disabled={busy} onClick={() => void makeDrafts()}>
+            AI 회의록 초안 만들기
+          </button>
+        </div>
+      ) : null}
+      {aiNotice ? <p>{aiNotice}</p> : null}
+      {chair && transcripts.some((item) => !item.agenda_id && item.text) ? (
+        <TranscriptView
+          texts={transcripts.filter((item) => !item.agenda_id && item.text).map((item) => item.text ?? '')}
+        />
       ) : null}
       {doc.agendas.map((agenda) => (
         <AgendaMinutes
@@ -1327,6 +1417,10 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           agenda={agenda}
           chair={chair}
           locked={locked}
+          drafts={drafts.filter((draft) => draft.agenda_id === agenda.id)}
+          transcripts={transcripts
+            .filter((item) => item.agenda_id === agenda.id && item.text)
+            .map((item) => item.text ?? '')}
           onChange={load}
         />
       ))}
@@ -1339,15 +1433,25 @@ function AgendaMinutes({
   agenda,
   chair,
   locked,
+  drafts,
+  transcripts,
   onChange,
 }: {
   meetingId: string
   agenda: MinuteAgenda
   chair: boolean
   locked: boolean
+  drafts: AiDraft[]
+  transcripts: string[]
   onChange: () => Promise<void>
 }) {
-  const [summary, setSummary] = useState(agenda.summary ?? '')
+  const savedSummary = agenda.summary ?? ''
+  const [summaryBase, setSummaryBase] = useState(savedSummary)
+  const [summary, setSummary] = useState(savedSummary)
+  if (summaryBase !== savedSummary) {
+    setSummaryBase(savedSummary)
+    setSummary(savedSummary)
+  }
   const [decisionEdit, setDecisionEdit] = useState<string | null>(null)
   const [decisionText, setDecisionText] = useState('')
   const [actionEdit, setActionEdit] = useState<string | null>(null)
@@ -1357,6 +1461,21 @@ function AgendaMinutes({
   const [people, setPeople] = useState<ListedMember[]>([])
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const needsOwners = chair && drafts.some((draft) => draft.kind === 'action')
+
+  useEffect(() => {
+    if (!needsOwners) return
+    let cancelled = false
+    fetch('/api/members', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as ListedMember[]) : []))
+      .then((rows) => {
+        if (!cancelled) setPeople(rows.filter((person) => person.status === 'active'))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [needsOwners])
 
   async function loadPeople() {
     if (people.length > 0) return
@@ -1449,6 +1568,23 @@ function AgendaMinutes({
   return (
     <article className="agenda">
       <p>{agenda.title}</p>
+      {chair && transcripts.length > 0 ? <TranscriptView texts={transcripts} /> : null}
+      {drafts.length > 0 ? (
+        <div>
+          <p className="minute-label">AI 초안</p>
+          {drafts.map((draft) => (
+            <DraftCard
+              key={draft.id}
+              meetingId={meetingId}
+              draft={draft}
+              chair={chair}
+              people={people}
+              busy={busy}
+              onDone={onChange}
+            />
+          ))}
+        </div>
+      ) : null}
       {chair ? (
         <form className="meeting-form" onSubmit={(event) => void saveSummary(event)}>
           <label>
@@ -1624,6 +1760,126 @@ function AgendaMinutes({
   )
 }
 
+function TranscriptView({ texts }: { texts: string[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <button type="button" className="action secondary" onClick={() => setOpen((value) => !value)}>
+        받아쓰기 보기
+      </button>
+      {open
+        ? texts.map((text, index) => (
+            <p className="transcript" key={`${index}-${text.slice(0, 12)}`}>
+              {text}
+            </p>
+          ))
+        : null}
+    </div>
+  )
+}
+
+function DraftCard({
+  meetingId,
+  draft,
+  chair,
+  people,
+  busy,
+  onDone,
+}: {
+  meetingId: string
+  draft: AiDraft
+  chair: boolean
+  people: ListedMember[]
+  busy: boolean
+  onDone: () => Promise<void>
+}) {
+  const [content, setContent] = useState(draft.content)
+  const [owner, setOwner] = useState(draft.owner_email ?? '')
+  const [due, setDue] = useState(draft.due_date ?? '')
+  const [notice, setNotice] = useState('')
+
+  async function send(body: unknown) {
+    setNotice('')
+    const res = await fetch(`/api/meetings/${meetingId}/ai-drafts/${draft.id}`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (res.status === 429) {
+      setNotice(quotaMessage)
+      return
+    }
+    if (res.ok) await onDone()
+  }
+
+  return (
+    <div>
+      <p className="minute-label">{draftKindLabel[draft.kind] ?? draft.kind}</p>
+      {chair ? (
+        <>
+          <textarea value={content} onChange={(event) => setContent(event.target.value)} />
+          {draft.kind === 'action' ? (
+            <>
+              <label>
+                담당
+                <select value={owner} onChange={(event) => setOwner(event.target.value)}>
+                  <option value="">선택</option>
+                  {people.map((person) => (
+                    <option key={person.email} value={person.email}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                기한
+                <input type="date" value={due} onChange={(event) => setDue(event.target.value)} />
+              </label>
+            </>
+          ) : null}
+          <div className="meeting-actions">
+            <button type="button" className="action" disabled={busy} onClick={() => void send({ action: 'apply' })}>
+              적용
+            </button>
+            <button
+              type="button"
+              className="action"
+              disabled={busy}
+              onClick={() =>
+                void send({
+                  action: 'apply',
+                  edit: true,
+                  content,
+                  owner_email: owner,
+                  due_date: due || null,
+                })
+              }
+            >
+              수정 후 적용
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              disabled={busy}
+              onClick={() => void send({ action: 'discard' })}
+            >
+              버리기
+            </button>
+          </div>
+          {notice ? <p>{notice}</p> : null}
+        </>
+      ) : (
+        <p>
+          {draft.content}
+          {draft.kind === 'action' && draft.owner_name ? ` · ${draft.owner_name}` : ''}
+          {draft.kind === 'action' && draft.due_date ? ` · ${draft.due_date}` : ''}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function DecisionForm({
   value,
   busy,
@@ -1752,6 +2008,8 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   const [openSec, setOpenSec] = useState(0)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
   const [playing, setPlaying] = useState<string | null>(null)
+  const [retryIds, setRetryIds] = useState<string[]>([])
+  const [aiNotice, setAiNotice] = useState('')
   const audioUrlRef = useRef<string | null>(null)
   const phaseRef = useRef(phase)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -1796,6 +2054,15 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
           }
         })
         .catch(() => {})
+      if (chair) {
+        void fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
+          .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
+          .then((data) => {
+            if (cancelled || !data) return
+            setRetryIds(data.items.filter((item) => item.retry).map((item) => item.recording_id))
+          })
+          .catch(() => {})
+      }
     }
     load()
     const timer = window.setInterval(load, 5000)
@@ -2042,6 +2309,19 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
     await reload()
   }
 
+  async function retryTranscript(recordingId: string) {
+    setAiNotice('')
+    const res = await fetch(`/api/meetings/${meetingId}/recordings/${recordingId}/transcribe`, {
+      method: 'POST',
+      cache: 'no-store',
+    })
+    if (res.status === 429) {
+      setAiNotice(quotaMessage)
+      return
+    }
+    if (res.ok) setRetryIds((ids) => ids.filter((id) => id !== recordingId))
+  }
+
   async function play(id: string) {
     const res = await fetch(`/api/meetings/${meetingId}/recordings/${id}`, { cache: 'no-store' })
     if (!res.ok) return
@@ -2122,6 +2402,7 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
       {chair && info?.segments && (live || info.segments.length > 0) ? (
         <div className="agendas">
           <p>총 {clock(info.total_sec ?? 0)}</p>
+          {aiNotice ? <p>{aiNotice}</p> : null}
           {info.segments.map((segment) => (
             <article className="agenda" key={segment.id}>
               <p>
@@ -2134,6 +2415,11 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
                 <button type="button" className="action secondary" onClick={() => void download(segment)}>
                   내려받기
                 </button>
+                {retryIds.includes(segment.id) ? (
+                  <button type="button" className="action secondary" onClick={() => void retryTranscript(segment.id)}>
+                    다시 받아쓰기
+                  </button>
+                ) : null}
               </div>
               {playing === segment.id && audioUrl ? <audio controls src={audioUrl} /> : null}
             </article>

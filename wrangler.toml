@@ -10,3 +10,6 @@ database_id = "635408dc-0e07-4a7f-a4c6-7aa3870f3922"
 [[r2_buckets]]
 binding = "SLIDES"
 bucket_name = "apdi-strategy-meeting"
+
+[ai]
+binding = "AI"

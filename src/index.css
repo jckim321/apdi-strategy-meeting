@@ -380,6 +380,10 @@ button {
   font-weight: 650;
 }
 
+.transcript {
+  white-space: pre-wrap;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;
