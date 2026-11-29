@@ -1,16 +1,10 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 
-const sections = [
-  '홈',
-  '회의',
-  '안건함',
-  '결정 추적판',
-  '자료실',
-  '회의록 보관소',
-] as const
+const sections = ['홈', '회의', '실행', '전략'] as const
 
-type Section = (typeof sections)[number] | '위원 관리'
+type Section = (typeof sections)[number] | '위원'
+type ThemeName = 'dark' | 'light'
 type Gate = 'loading' | 'denied' | 'ready'
 type JoinView = 'loading' | 'invalid' | 'form' | 'waiting' | 'active' | 'blocked'
 type PendingPerson = { email: string; name: string; phone: string | null }
@@ -32,9 +26,32 @@ type MeetingList = {
   past: MeetingItem[]
 }
 type MeetingDetail = MeetingItem & { total: number; mine: 'yes' | 'no' | null }
-type EvalPending = { id: string; round: number; title: string; submitted: boolean }
-type EvalLatest = { round: number; title: string; average: string }
-type EvalHome = { pending: EvalPending[]; latest: EvalLatest | null }
+type HomeAgenda = { id: string; title: string; minutes: number }
+type HomeNext = {
+  id: string
+  round: number
+  title: string
+  starts_at: string
+  place: string | null
+  yes_count: number
+  total: number
+  slide_count: number
+  agenda_count: number
+  note_count: number
+  agendas: HomeAgenda[]
+}
+type HomeQuality = { round: number; title: string; average: string }
+type HomeData = {
+  next: HomeNext | null
+  pending_members: number
+  actions_due: number
+  minutes_waiting: number
+  minutes_meeting_id: string | null
+  evaluations_due: number
+  evaluation_meeting_id: string | null
+  execution: { total: number; done: number; progress: number; delayed: number } | null
+  quality: HomeQuality[]
+}
 type EvalAgenda = { id: string; title: string }
 type EvalVote = { agenda_id: string; title: string | null; votes: number }
 type EvalResults = {
@@ -74,12 +91,94 @@ function dday(startsAt: string) {
   return `D+${-diff}`
 }
 
-function nextScheduled(list: MeetingList | null) {
-  if (!list) return null
+function pad2(value: number) {
+  return String(value).padStart(2, '0')
+}
+
+function seoulParts(date: Date) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date)
+}
+
+function partOf(parts: Intl.DateTimeFormatPart[], type: string) {
+  return parts.find((part) => part.type === type)?.value ?? ''
+}
+
+function clockLabel(date: Date) {
+  const parts = seoulParts(date)
+  const weekday = partOf(parts, 'weekday').replace('.', '').slice(0, 3).toUpperCase()
+  return `${partOf(parts, 'year')}.${partOf(parts, 'month')}.${partOf(parts, 'day')} ${weekday} ${partOf(parts, 'hour')}:${partOf(parts, 'minute')} KST`
+}
+
+function greetingFor(date: Date) {
+  const hour = Number(partOf(seoulParts(date), 'hour'))
+  if (hour < 12) return '좋은 아침입니다'
+  if (hour < 18) return '좋은 오후입니다'
+  return '좋은 저녁입니다'
+}
+
+function meetingWhen(startsAt: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(startsAt)
+  if (!match) return startsAt.replace('T', ' ')
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  const week = '일월화수목금토'[date.getDay()]
+  return `${Number(match[2])}월 ${Number(match[3])}일(${week}) ${match[4]}:${match[5]}`
+}
+
+function countdownOf(startsAt: string, now: Date) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(startsAt)
+  if (!match) return { days: 0, hours: 0, minutes: 0 }
+  const target = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  )
+  const diff = Math.max(0, target.getTime() - now.getTime())
+  return {
+    days: Math.floor(diff / 86400000),
+    hours: Math.floor((diff % 86400000) / 3600000),
+    minutes: Math.floor((diff % 3600000) / 60000),
+  }
+}
+
+const perspectives = [
+  { name: '재무', tone: 'tone-1' },
+  { name: '고객', tone: 'tone-2' },
+  { name: '내부 프로세스', tone: 'tone-3' },
+  { name: '학습·성장', tone: 'tone-4' },
+]
+
+function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
+  const radius = 36
+  const length = 2 * Math.PI * radius
+  const shown = rate == null ? null : Math.max(0, Math.min(100, rate))
   return (
-    list.upcoming
-      .filter((meeting) => meeting.status === 'scheduled')
-      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0] ?? null
+    <div className={tone ? `ring-wrap ${tone}` : 'ring-wrap'}>
+      <svg className="ring" viewBox="0 0 100 100" aria-hidden="true">
+        <circle className="ring-track" cx="50" cy="50" r={radius} />
+        {shown != null ? (
+          <circle
+            className="ring-value"
+            cx="50"
+            cy="50"
+            r={radius}
+            strokeDasharray={length}
+            strokeDashoffset={length * (1 - shown / 100)}
+          />
+        ) : null}
+      </svg>
+      {shown != null ? <strong>{shown}%</strong> : null}
+    </div>
   )
 }
 
@@ -91,24 +190,378 @@ function isJoinPath() {
   return path === '/join' || path === '/join/'
 }
 
-export default function App() {
-  if (isJoinPath()) return <JoinPage />
-  return <HomeScreen />
+function readTheme(): ThemeName {
+  try {
+    return localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
 }
 
-function HomeScreen() {
+function useTheme(): [ThemeName, (theme: ThemeName) => void] {
+  const [theme, setTheme] = useState<ThemeName>(readTheme)
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#F4F7FB' : '#060A12')
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      /* ignore */
+    }
+  }, [theme])
+  return [theme, setTheme]
+}
+
+export default function App() {
+  const [theme, setTheme] = useTheme()
+  if (isJoinPath()) return <JoinPage theme={theme} onTheme={setTheme} />
+  return <HomeScreen theme={theme} onTheme={setTheme} />
+}
+
+function Glyph({ children }: { children: ReactNode }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {children}
+    </svg>
+  )
+}
+
+function HomeIcon() {
+  return (
+    <Glyph>
+      <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" />
+    </Glyph>
+  )
+}
+
+function MeetingIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="5" width="16" height="15" rx="2" />
+      <path d="M8 3.5V7M16 3.5V7M4 10h16" />
+    </Glyph>
+  )
+}
+
+function RunIcon() {
+  return (
+    <Glyph>
+      <path d="M8 6h11M8 12h11M8 18h11" />
+      <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+    </Glyph>
+  )
+}
+
+function StrategyIcon() {
+  return (
+    <Glyph>
+      <circle cx="12" cy="12" r="7.5" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5" />
+    </Glyph>
+  )
+}
+
+function MemberIcon() {
+  return (
+    <Glyph>
+      <circle cx="12" cy="8" r="3" />
+      <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+    </Glyph>
+  )
+}
+
+function SunIcon() {
+  return (
+    <Glyph>
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" />
+    </Glyph>
+  )
+}
+
+function MoonIcon() {
+  return (
+    <Glyph>
+      <path d="M16 14.5A6.5 6.5 0 0 1 9.5 5 6.5 6.5 0 1 0 16 14.5z" />
+    </Glyph>
+  )
+}
+
+const sectionIcon: Record<(typeof sections)[number], ReactNode> = {
+  홈: <HomeIcon />,
+  회의: <MeetingIcon />,
+  실행: <RunIcon />,
+  전략: <StrategyIcon />,
+}
+
+function CommandHome({
+  name,
+  chair,
+  home,
+  now,
+  theme,
+  onTheme,
+  onSection,
+  onCreate,
+  onOpen,
+  onEval,
+}: {
+  name: string
+  chair: boolean
+  home: HomeData | null
+  now: Date
+  theme: ThemeName
+  onTheme: (theme: ThemeName) => void
+  onSection: (section: Section) => void
+  onCreate: () => void
+  onOpen: (id: string, tab: (typeof meetingTabs)[number]) => void
+  onEval: (id: string) => void
+}) {
+  const tasks = home
+    ? [
+        chair && home.pending_members > 0
+          ? { label: '가입 승인 대기', count: home.pending_members, go: () => onSection('위원') }
+          : null,
+        home.actions_due > 0
+          ? { label: '내 실행과제 · 기한 7일 이내', count: home.actions_due, go: () => onSection('실행') }
+          : null,
+        chair && home.minutes_waiting > 0
+          ? {
+              label: '회의록 확정 대기',
+              count: home.minutes_waiting,
+              go: () =>
+                home.minutes_meeting_id
+                  ? onOpen(home.minutes_meeting_id, '회의록')
+                  : onSection('회의'),
+            }
+          : null,
+        home.evaluations_due > 0
+          ? {
+              label: '내가 아직 안 한 회의 평가',
+              count: home.evaluations_due,
+              go: () =>
+                home.evaluation_meeting_id ? onEval(home.evaluation_meeting_id) : onSection('회의'),
+            }
+          : null,
+      ].filter((row) => row != null)
+    : []
+  const next = home?.next ?? null
+  const count = next ? countdownOf(next.starts_at, now) : null
+  const rate =
+    home?.execution && home.execution.total > 0
+      ? Math.round((home.execution.done / home.execution.total) * 100)
+      : null
+
+  return (
+    <div className="command">
+      <div className="command-head">
+        <div>
+          <p className="kicker">
+            APDI STRATEGY ROOM<span className="kicker-rest"> · COMMAND CENTER</span>
+          </p>
+          <h1>
+            {greetingFor(now)}, {name}님
+          </h1>
+        </div>
+        <p className="now">{clockLabel(now)}</p>
+        <div className="phone-tools">
+          <button
+            type="button"
+            className="theme-switch"
+            aria-label={theme === 'dark' ? '화이트로 전환' : '다크로 전환'}
+            onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
+          >
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
+          {chair ? (
+            <button type="button" className="avatar" aria-label="위원" onClick={() => onSection('위원')}>
+              {name.slice(0, 2)}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {home ? (
+        <div className="command-grid">
+          <section className="panel span-8">
+            <p className="kicker">NEXT SESSION</p>
+            {next && count ? (
+              <>
+                <h2>
+                  제{next.round}차 {next.title}
+                </h2>
+                <p className="meta">
+                  {meetingWhen(next.starts_at)}
+                  {next.place ? ` · ${next.place}` : ''}
+                </p>
+                <div className="countdown">
+                  <div>
+                    <strong>{pad2(count.days)}</strong>
+                    <span>일</span>
+                  </div>
+                  <div>
+                    <strong>{pad2(count.hours)}</strong>
+                    <span>시간</span>
+                  </div>
+                  <div>
+                    <strong>{pad2(count.minutes)}</strong>
+                    <span>분</span>
+                  </div>
+                </div>
+                <div className="timeline">
+                  {next.agendas.map((agenda, index) => (
+                    <span
+                      key={agenda.id}
+                      className={`mark-${index % 5}`}
+                      style={{ flexGrow: agenda.minutes > 0 ? agenda.minutes : 0 }}
+                    />
+                  ))}
+                </div>
+                <ul className="agenda-line">
+                  {next.agendas.map((agenda, index) => (
+                    <li key={agenda.id}>
+                      <i className={`mark-${index % 5}`} />
+                      <span>{agenda.title}</span>
+                      <b>{agenda.minutes}분</b>
+                    </li>
+                  ))}
+                </ul>
+                <div className="session-foot">
+                  <p className="meta">
+                    참석 {next.yes_count}/{next.total} · 발표 자료 {next.slide_count}/{next.agenda_count} · 공동 메모{' '}
+                    {next.note_count}
+                  </p>
+                  <div className="command-actions">
+                    <button type="button" className="action secondary" onClick={() => onOpen(next.id, '안건')}>
+                      참석 응답
+                    </button>
+                    <button type="button" className="action" onClick={() => onOpen(next.id, '안건')}>
+                      회의 준비실 입장 →
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="empty-block">
+                <p>예정된 회의가 없습니다</p>
+                {chair ? (
+                  <button type="button" className="action" onClick={onCreate}>
+                    새 회의 만들기
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </section>
+          <section className="panel span-4">
+            <p className="kicker">지금 할 일</p>
+            {tasks.length ? (
+              <div className="queue">
+                {tasks.map((row) => (
+                  <button key={row.label} type="button" className="queue-row" onClick={row.go}>
+                    <span>{row.label}</span>
+                    <b>{row.count}</b>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="empty-note">할 일이 없습니다</p>
+            )}
+          </section>
+          <section className="panel span-8">
+            <p className="kicker">BALANCED SCORECARD</p>
+            <div className="panel-title">
+              <h2>균형성과표 — 4대 관점</h2>
+              <button type="button" className="text-link" onClick={() => onSection('전략')}>
+                전략 메뉴에서 지표를 설정하세요
+              </button>
+            </div>
+            <div className="score-grid">
+              {perspectives.map((item) => (
+                <article key={item.name} className={`score-tile ${item.tone}`}>
+                  <h3>{item.name}</h3>
+                  <Ring tone={item.tone} />
+                  <p className="metric-slot" />
+                  <p className="metric-slot" />
+                </article>
+              ))}
+            </div>
+            <p className="strategy-map">
+              <span className="tone-4">학습·성장</span>
+              <span> → </span>
+              <span className="tone-3">내부 프로세스</span>
+              <span> → </span>
+              <span className="tone-2">고객</span>
+              <span> → </span>
+              <span className="tone-1">재무</span>
+            </p>
+          </section>
+          <section className="panel span-4">
+            <p className="kicker">EXECUTION</p>
+            {home.execution || home.quality.length ? (
+              <>
+                {home.execution && rate != null ? (
+                  <div className="execution">
+                    <Ring rate={rate} />
+                    <ul className="exec-counts">
+                      <li>
+                        <span>완료</span>
+                        <b>{home.execution.done}</b>
+                      </li>
+                      <li>
+                        <span>진행</span>
+                        <b>{home.execution.progress}</b>
+                      </li>
+                      <li>
+                        <span>지연</span>
+                        <b>{home.execution.delayed}</b>
+                      </li>
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="empty-note">아직 데이터가 없습니다</p>
+                )}
+                <p className="trend-label">회의 품질 추이</p>
+                {home.quality.length ? (
+                  <div className="bars">
+                    {home.quality.map((item, index) => (
+                      <div
+                        key={`${item.round}-${index}`}
+                        className="bar-col"
+                        title={`제${item.round}차 ${item.title} ${item.average}`}
+                      >
+                        <span
+                          className={index === home.quality.length - 1 ? 'bar is-last' : 'bar'}
+                          style={{ height: `${(Number(item.average) / 5) * 100}%` }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="empty-note">아직 데이터가 없습니다</p>
+                )}
+              </>
+            ) : (
+              <p className="empty-note">아직 데이터가 없습니다</p>
+            )}
+          </section>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: ThemeName) => void }) {
   const [gate, setGate] = useState<Gate>('loading')
   const [name, setName] = useState('')
   const [role, setRole] = useState('')
   const [section, setSection] = useState<Section>('홈')
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [pendingCount, setPendingCount] = useState<number | null>(null)
-  const [nextMeeting, setNextMeeting] = useState<(MeetingItem & { total: number }) | null>(null)
-  const [evalPending, setEvalPending] = useState<EvalPending[]>([])
-  const [evalLatest, setEvalLatest] = useState<EvalLatest | null>(null)
+  const [home, setHome] = useState<HomeData | null>(null)
+  const [now, setNow] = useState(() => new Date())
   const [evalFocus, setEvalFocus] = useState<string | null>(null)
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const [detailTab, setDetailTab] = useState<(typeof meetingTabs)[number] | null>(null)
   const [createMeeting, setCreateMeeting] = useState(false)
-  const [meetingsReady, setMeetingsReady] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -142,40 +595,17 @@ function HomeScreen() {
   }, [])
 
   useEffect(() => {
-    if (role !== 'chair' || section !== '홈') return
-    let cancelled = false
-    fetch('/api/members/pending', { cache: 'no-store' })
-      .then(async (res) => {
-        if (!res.ok) return null
-        return (await res.json()) as PendingPerson[]
-      })
-      .then((rows) => {
-        if (!cancelled && rows) setPendingCount(rows.length)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [role, section])
+    const timer = window.setInterval(() => setNow(new Date()), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     if (gate !== 'ready' || section !== '홈') return
     let cancelled = false
-    fetch('/api/meetings', { cache: 'no-store' })
-      .then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null))
-      .then((list) => {
-        if (cancelled) return
-        const next = nextScheduled(list)
-        setNextMeeting(next && list ? { ...next, total: list.total } : null)
-        if (list) setMeetingsReady(true)
-      })
-      .catch(() => {})
-    fetch('/api/evaluations', { cache: 'no-store' })
-      .then(async (res) => (res.ok ? ((await res.json()) as EvalHome) : null))
+    fetch('/api/home', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as HomeData) : null))
       .then((data) => {
-        if (cancelled || !data) return
-        setEvalPending(data.pending)
-        setEvalLatest(data.latest)
+        if (!cancelled && data) setHome(data)
       })
       .catch(() => {})
     return () => {
@@ -195,126 +625,88 @@ function HomeScreen() {
 
   return (
     <div className="app">
-      <aside className="nav">
-        <button
-          type="button"
-          className="nav-toggle"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          {section}
-        </button>
-        <nav className={menuOpen ? 'nav-list is-open' : 'nav-list'}>
+      <nav className="nav">
+        <div className="nav-list">
           {sections.map((item) => (
             <button
               key={item}
               type="button"
               aria-current={section === item ? 'page' : undefined}
-              onClick={() => {
-                setSection(item)
-                setMenuOpen(false)
-              }}
+              onClick={() => setSection(item)}
             >
-              {item}
+              {sectionIcon[item]}
+              <span>{item}</span>
             </button>
           ))}
           {role === 'chair' ? (
             <button
               type="button"
-              aria-current={section === '위원 관리' ? 'page' : undefined}
-              onClick={() => {
-                setSection('위원 관리')
-                setMenuOpen(false)
-              }}
+              className="nav-foot"
+              aria-current={section === '위원' ? 'page' : undefined}
+              onClick={() => setSection('위원')}
             >
-              위원 관리
+              <MemberIcon />
+              <span>위원</span>
             </button>
           ) : null}
-        </nav>
-      </aside>
-      <main className="content">
+        </div>
+      </nav>
+      <div className="shell">
+        <div className={section === '홈' ? 'topbar home-topbar' : 'topbar'}>
+          <button
+            type="button"
+            className="theme-switch"
+            aria-label={theme === 'dark' ? '화이트로 전환' : '다크로 전환'}
+            onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
+          >
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
+        </div>
+        <main className="content">
         {section === '홈' ? (
-          <>
-            <h1>좋은 하루입니다, {name}님</h1>
-            {role === 'chair' && pendingCount !== null ? (
-              <p className="waiting-count">가입 승인 대기 {pendingCount}명</p>
-            ) : null}
-            <div className="cards">
-              <section className="card">
-                {nextMeeting ? (
-                  <div className="card-body">
-                    <p className="card-dday">{dday(nextMeeting.starts_at)}</p>
-                    <p>
-                      제{nextMeeting.round}차 {nextMeeting.title}
-                    </p>
-                    <p>
-                      참석 {nextMeeting.yes_count}/{nextMeeting.total}
-                    </p>
-                  </div>
-                ) : meetingsReady ? (
-                  <div className="card-body">
-                    <p>예정된 회의가 없습니다</p>
-                    {role === 'chair' ? (
-                      <button
-                        type="button"
-                        className="action"
-                        onClick={() => {
-                          setCreateMeeting(true)
-                          setSection('회의')
-                        }}
-                      >
-                        새 회의 만들기
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </section>
-              <section className="card">
-                {evalLatest ? (
-                  <div className="card-body">
-                    <p>
-                      제{evalLatest.round}차 {evalLatest.title}
-                    </p>
-                    <p>{evalLatest.average} / 5</p>
-                  </div>
-                ) : null}
-              </section>
-              <section className="card" />
-            </div>
-            {evalPending.map((item) => (
-              <p key={item.id}>
-                제{item.round}차 {item.title}{' '}
-                {item.submitted ? (
-                  '제출 완료'
-                ) : (
-                  <button
-                    type="button"
-                    className="action"
-                    onClick={() => {
-                      setEvalFocus(item.id)
-                      setSection('회의')
-                    }}
-                  >
-                    회의 평가하기
-                  </button>
-                )}
-              </p>
-            ))}
-          </>
+          <CommandHome
+            name={name}
+            chair={role === 'chair'}
+            home={home}
+            now={now}
+            theme={theme}
+            onTheme={onTheme}
+            onSection={setSection}
+            onCreate={() => {
+              setCreateMeeting(true)
+              setSection('회의')
+            }}
+            onOpen={(id, tab) => {
+              setDetailTab(tab)
+              setDetailId(id)
+              setSection('회의')
+            }}
+            onEval={(id) => {
+              setEvalFocus(id)
+              setSection('회의')
+            }}
+          />
         ) : section === '회의' ? (
           <Meetings
             role={role}
             focusId={evalFocus}
             onFocusOpened={() => setEvalFocus(null)}
+            detailId={detailId}
+            detailTab={detailTab}
+            onDetailOpened={() => {
+              setDetailId(null)
+              setDetailTab(null)
+            }}
             openCreate={createMeeting}
             onCreateOpened={() => setCreateMeeting(false)}
           />
-        ) : section === '위원 관리' ? (
+        ) : section === '위원' ? (
           <ChairAdmin />
         ) : (
           <p className="pending">준비 중</p>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   )
 }
@@ -448,12 +840,18 @@ function Meetings({
   role,
   focusId,
   onFocusOpened,
+  detailId,
+  detailTab,
+  onDetailOpened,
   openCreate,
   onCreateOpened,
 }: {
   role: string
   focusId: string | null
   onFocusOpened: () => void
+  detailId: string | null
+  detailTab: (typeof meetingTabs)[number] | null
+  onDetailOpened: () => void
   openCreate: boolean
   onCreateOpened: () => void
 }) {
@@ -466,7 +864,7 @@ function Meetings({
   const [location, setLocation] = useState('')
   const [onlineUrl, setOnlineUrl] = useState('')
   const [description, setDescription] = useState('')
-  const [tab, setTab] = useState<(typeof meetingTabs)[number]>('안건')
+  const [face, setFace] = useState<'workspace' | 'overview' | 'eval'>('workspace')
   const [busy, setBusy] = useState(false)
   const createStarted = useRef(false)
   const chair = role === 'chair'
@@ -483,10 +881,18 @@ function Meetings({
 
   useEffect(() => {
     if (!focusId) return
-    setTab('평가')
+    setFace('eval')
     void loadDetail(focusId)
     onFocusOpened()
   }, [focusId])
+
+  useEffect(() => {
+    if (!detailId) return
+    const next = detailTab ?? '안건'
+    setFace(next === '평가' ? 'eval' : next === '회의록' || next === '자료' ? 'overview' : 'workspace')
+    void loadDetail(detailId)
+    onDetailOpened()
+  }, [detailId])
 
   useEffect(() => {
     if (!openCreate || !list || createStarted.current) return
@@ -659,87 +1065,22 @@ function Meetings({
 
   if (detail && list) {
     return (
-      <div className="meeting">
-        <Recording meetingId={detail.id} chair={chair} live={detail.status === 'live'} />
-        <button type="button" className="action secondary" onClick={() => setDetail(null)}>
-          목록
-        </button>
-        <h2>
-          제{detail.round}차 {detail.title}
-        </h2>
-        {detail.status !== 'ended' ? <p>{dday(detail.starts_at)}</p> : null}
-        <p>{detail.starts_at.replace('T', ' ')}</p>
-        {detail.location ? <p>{detail.location}</p> : null}
-        {detail.online_url ? (
-          <p>
-            <a href={detail.online_url}>{detail.online_url}</a>
-          </p>
-        ) : null}
-        {detail.description ? <p>{detail.description}</p> : null}
-        <p>{statusLabel[detail.status] ?? detail.status}</p>
-        <p>
-          참석 {detail.yes_count}/{detail.total}
-        </p>
-        <div className="meeting-actions">
-          <button
-            type="button"
-            className={detail.mine === 'yes' ? 'action' : 'action secondary'}
-            onClick={() => void respond('yes')}
-          >
-            참석
-          </button>
-          <button
-            type="button"
-            className={detail.mine === 'no' ? 'action' : 'action secondary'}
-            onClick={() => void respond('no')}
-          >
-            불참
-          </button>
-        </div>
-        {chair ? (
-          <div className="meeting-actions">
-            <button type="button" className="action secondary" onClick={() => startEdit(detail)}>
-              수정
-            </button>
-            <button type="button" className="action secondary" onClick={() => void removeMeeting()}>
-              삭제
-            </button>
-            {(['scheduled', 'live', 'ended'] as const).map((status) => (
-              <button
-                key={status}
-                type="button"
-                className={detail.status === status ? 'action' : 'action secondary'}
-                onClick={() => void changeStatus(status)}
-              >
-                {statusLabel[status]}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <div className="tabs">
-          {meetingTabs.map((item) => (
-            <button
-              key={item}
-              type="button"
-              aria-current={tab === item ? 'page' : undefined}
-              onClick={() => setTab(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
-        {tab === '안건' ? (
-          <Agendas meetingId={detail.id} chair={chair} />
-        ) : tab === '자료' ? (
-          <Slides meetingId={detail.id} chair={chair} />
-        ) : tab === '회의록' ? (
-          <Minutes meetingId={detail.id} chair={chair} />
-        ) : detail.status === 'ended' ? (
-          <Evaluation meetingId={detail.id} chair={chair} />
-        ) : (
-          <p className="pending">준비 중</p>
+      <Recording meetingId={detail.id} chair={chair} live={detail.status === 'live'}>
+        {(rec) => (
+          <MeetingRoom
+            detail={detail}
+            chair={chair}
+            face={face}
+            onFace={setFace}
+            rec={rec}
+            onBack={() => setDetail(null)}
+            onEdit={() => startEdit(detail)}
+            onRemove={() => void removeMeeting()}
+            onStatus={(status) => void changeStatus(status)}
+            onRespond={(response) => void respond(response)}
+          />
         )}
-      </div>
+      </Recording>
     )
   }
 
@@ -752,11 +1093,25 @@ function Meetings({
       ) : null}
       <section>
         <h2>다가오는 회의</h2>
-        <MeetingRows meetings={list?.upcoming ?? []} total={list?.total ?? 0} onOpen={(id) => void loadDetail(id)} />
+        <MeetingRows
+          meetings={list?.upcoming ?? []}
+          total={list?.total ?? 0}
+          onOpen={(id) => {
+            setFace('workspace')
+            void loadDetail(id)
+          }}
+        />
       </section>
       <section>
         <h2>지난 회의</h2>
-        <MeetingRows meetings={list?.past ?? []} total={list?.total ?? 0} onOpen={(id) => void loadDetail(id)} />
+        <MeetingRows
+          meetings={list?.past ?? []}
+          total={list?.total ?? 0}
+          onOpen={(id) => {
+            setFace('workspace')
+            void loadDetail(id)
+          }}
+        />
       </section>
     </div>
   )
@@ -1404,11 +1759,13 @@ function PdfViewer({
   slide,
   chair,
   onClose,
+  hideClose = false,
 }: {
   meetingId: string
   slide: SlideItem
   chair: boolean
   onClose: () => void
+  hideClose?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
@@ -1495,9 +1852,11 @@ function PdfViewer({
   return (
     <div className="viewer">
       <div className="meeting-actions">
-        <button type="button" className="action secondary" onClick={onClose}>
-          닫기
-        </button>
+        {hideClose ? null : (
+          <button type="button" className="action secondary" onClick={onClose}>
+            닫기
+          </button>
+        )}
         <button
           type="button"
           className="action secondary"
@@ -1620,7 +1979,27 @@ async function failureNotice(res: Response) {
   return `받아쓰기 실패: ${message}`
 }
 
-function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+function Minutes({
+  meetingId,
+  chair,
+  onPark,
+  children,
+}: {
+  meetingId: string
+  chair: boolean
+  onPark?: (agendaId: string) => void
+  children?: (board: {
+    wholeCount: number
+    wholeDrafts: ReactNode
+    piece: (agendaId: string) => {
+      count: number
+      record: ReactNode
+      drafts: ReactNode
+      notes: ReactNode
+      quick: ReactNode
+    } | null
+  }) => ReactNode
+}) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null)
   const [drafts, setDrafts] = useState<AiDraft[]>([])
   const [transcripts, setTranscripts] = useState<TranscriptItem[]>([])
@@ -1798,13 +2177,68 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     }
   }
 
-  if (!doc) return null
+  if (!doc) return children ? <div className="room-split" /> : null
   const locked = doc.status === 'confirmed' && !chair
   const doneCount = transcripts.filter((item) => item.text !== null).length
   const failedCount = transcripts.filter((item) => item.retry).length
   const hasTranscript = transcripts.some((item) => item.text?.trim())
   const meetingDrafts = drafts.filter((draft) => draft.agenda_id === '')
   const looseTexts = transcripts.filter((item) => !item.agenda_id && item.text?.trim()).map((item) => item.text ?? '')
+
+  if (children) {
+    const textsFor = (agendaId: string) =>
+      transcripts.filter((item) => item.agenda_id === agendaId && item.text).map((item) => item.text ?? '')
+    return (
+      <div className="room-split">
+        {children({
+          wholeCount: meetingDrafts.length,
+          wholeDrafts: (
+            <>
+              {chair && looseTexts.length > 0 ? <TranscriptView texts={looseTexts} /> : null}
+              {meetingDrafts.length > 0 ? (
+                <div className="ai-drafts">
+                  <p className="minute-label">AI 초안</p>
+                  {orderedDrafts(meetingDrafts).map((draft) => (
+                    <DraftCard
+                      key={draft.id}
+                      meetingId={meetingId}
+                      draft={draft}
+                      chair={chair}
+                      people={meetingPeople}
+                      agendas={doc.agendas}
+                      busy={busy}
+                      onDone={load}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ),
+          piece(agendaId: string) {
+            const agenda = doc.agendas.find((item) => item.id === agendaId)
+            if (!agenda) return null
+            const itemDrafts = drafts.filter((draft) => draft.agenda_id === agenda.id)
+            const shared = { meetingId, agenda, chair, locked, onChange: load }
+            return {
+              count: itemDrafts.length,
+              record: <AgendaMinutes {...shared} part="record" drafts={[]} transcripts={[]} />,
+              drafts: <AgendaMinutes {...shared} part="drafts" drafts={itemDrafts} transcripts={textsFor(agenda.id)} />,
+              notes: <AgendaMinutes {...shared} part="notes" drafts={[]} transcripts={[]} />,
+              quick: (
+                <AgendaMinutes
+                  {...shared}
+                  part="quick"
+                  drafts={[]}
+                  transcripts={[]}
+                  onPark={onPark ? () => onPark(agenda.id) : undefined}
+                />
+              ),
+            }
+          },
+        })}
+      </div>
+    )
+  }
 
   return (
     <div className="agendas">
@@ -1901,6 +2335,8 @@ function AgendaMinutes({
   drafts,
   transcripts,
   onChange,
+  part = 'all',
+  onPark,
 }: {
   meetingId: string
   agenda: MinuteAgenda
@@ -1909,6 +2345,8 @@ function AgendaMinutes({
   drafts: AiDraft[]
   transcripts: string[]
   onChange: () => Promise<void>
+  part?: 'all' | 'record' | 'drafts' | 'notes' | 'quick'
+  onPark?: () => void
 }) {
   const savedSummary = agenda.summary ?? ''
   const [summaryBase, setSummaryBase] = useState(savedSummary)
@@ -2030,167 +2468,126 @@ function AgendaMinutes({
     }
   }
 
-  return (
-    <article className="agenda">
-      {drafts.length > 0 ? (
-        <div className="ai-drafts">
-          <p className="minute-label">AI 초안</p>
-          {orderedDrafts(drafts).map((draft) => (
-            <DraftCard
-              key={draft.id}
-              meetingId={meetingId}
-              draft={draft}
-              chair={chair}
-              people={people}
-              busy={busy}
-              onDone={onChange}
-            />
-          ))}
-        </div>
-      ) : null}
-      <p>{agenda.title}</p>
-      {chair && transcripts.length > 0 ? <TranscriptView texts={transcripts} /> : null}
-      {chair ? (
-        <form className="meeting-form" onSubmit={(event) => void saveSummary(event)}>
-          <label>
-            요약
-            <textarea value={summary} onChange={(event) => setSummary(event.target.value)} />
-          </label>
+  const draftBox =
+    drafts.length > 0 ? (
+      <div className="ai-drafts">
+        <p className="minute-label">AI 초안</p>
+        {orderedDrafts(drafts).map((draft) => (
+          <DraftCard
+            key={draft.id}
+            meetingId={meetingId}
+            draft={draft}
+            chair={chair}
+            people={people}
+            busy={busy}
+            onDone={onChange}
+          />
+        ))}
+      </div>
+    ) : null
+  const transcriptBox = chair && transcripts.length > 0 ? <TranscriptView texts={transcripts} /> : null
+  const summaryBox = chair ? (
+    <form className="meeting-form" onSubmit={(event) => void saveSummary(event)}>
+      <label>
+        요약
+        <textarea value={summary} onChange={(event) => setSummary(event.target.value)} />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          저장
+        </button>
+      </div>
+    </form>
+  ) : (
+    <>
+      <p className="minute-label">요약</p>
+      {agenda.summary ? <p>{agenda.summary}</p> : null}
+    </>
+  )
+  const decisionRows = agenda.decisions.map((item) =>
+    decisionEdit === item.id ? (
+      <DecisionForm
+        key={item.id}
+        value={decisionText}
+        busy={busy}
+        onChange={setDecisionText}
+        onSubmit={(event) => void saveDecision(event)}
+        onCancel={() => setDecisionEdit(null)}
+      />
+    ) : (
+      <div key={item.id}>
+        <p>{item.content}</p>
+        {chair ? (
           <div className="meeting-actions">
-            <button type="submit" className="action" disabled={busy}>
-              저장
+            <button type="button" className="action secondary" onClick={() => beginDecision(item.id, item.content)}>
+              수정
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              onClick={() => void send(`/api/meetings/${meetingId}/decisions/${item.id}`, 'DELETE')}
+            >
+              삭제
             </button>
           </div>
-        </form>
-      ) : (
-        <>
-          <p className="minute-label">요약</p>
-          {agenda.summary ? <p>{agenda.summary}</p> : null}
-        </>
-      )}
-      <p className="minute-label">결정 사항</p>
-      {agenda.decisions.map((item) =>
-        decisionEdit === item.id ? (
-          <DecisionForm
-            key={item.id}
-            value={decisionText}
-            busy={busy}
-            onChange={setDecisionText}
-            onSubmit={(event) => void saveDecision(event)}
-            onCancel={() => setDecisionEdit(null)}
-          />
-        ) : (
-          <div key={item.id}>
-            <p>{item.content}</p>
-            {chair ? (
-              <div className="meeting-actions">
-                <button
-                  type="button"
-                  className="action secondary"
-                  onClick={() => beginDecision(item.id, item.content)}
-                >
-                  수정
-                </button>
-                <button
-                  type="button"
-                  className="action secondary"
-                  onClick={() => void send(`/api/meetings/${meetingId}/decisions/${item.id}`, 'DELETE')}
-                >
-                  삭제
-                </button>
-              </div>
-            ) : null}
+        ) : null}
+      </div>
+    ),
+  )
+  const actionRows = agenda.action_items.map((item) =>
+    actionEdit === item.id ? (
+      <ActionForm
+        key={item.id}
+        people={people}
+        task={task}
+        owner={owner}
+        due={due}
+        busy={busy}
+        onTask={setTask}
+        onOwner={setOwner}
+        onDue={setDue}
+        onSubmit={(event) => void saveAction(event)}
+        onCancel={() => setActionEdit(null)}
+      />
+    ) : (
+      <div key={item.id}>
+        <p>
+          {item.task} · {item.owner_name}
+          {item.due_date ? ` · ${item.due_date}` : ''} · {actionStatusLabel[item.status] ?? item.status}
+        </p>
+        {item.can_status ? (
+          <div className="meeting-actions">
+            {(['todo', 'doing', 'done', 'delayed'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                className={item.status === status ? 'action' : 'action secondary'}
+                onClick={() => void send(`/api/meetings/${meetingId}/action-items/${item.id}/status`, 'POST', { status })}
+              >
+                {actionStatusLabel[status]}
+              </button>
+            ))}
           </div>
-        ),
-      )}
-      {chair && decisionEdit === 'new' ? (
-        <DecisionForm
-          value={decisionText}
-          busy={busy}
-          onChange={setDecisionText}
-          onSubmit={(event) => void saveDecision(event)}
-          onCancel={() => setDecisionEdit(null)}
-        />
-      ) : null}
-      {chair && decisionEdit === null ? (
-        <button type="button" className="action" onClick={() => beginDecision('new', '')}>
-          결정 추가
-        </button>
-      ) : null}
-      <p className="minute-label">실행과제</p>
-      {agenda.action_items.map((item) =>
-        actionEdit === item.id ? (
-          <ActionForm
-            key={item.id}
-            people={people}
-            task={task}
-            owner={owner}
-            due={due}
-            busy={busy}
-            onTask={setTask}
-            onOwner={setOwner}
-            onDue={setDue}
-            onSubmit={(event) => void saveAction(event)}
-            onCancel={() => setActionEdit(null)}
-          />
-        ) : (
-          <div key={item.id}>
-            <p>
-              {item.task} · {item.owner_name}
-              {item.due_date ? ` · ${item.due_date}` : ''} · {actionStatusLabel[item.status] ?? item.status}
-            </p>
-            {item.can_status ? (
-              <div className="meeting-actions">
-                {(['todo', 'doing', 'done', 'delayed'] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    className={item.status === status ? 'action' : 'action secondary'}
-                    onClick={() =>
-                      void send(`/api/meetings/${meetingId}/action-items/${item.id}/status`, 'POST', { status })
-                    }
-                  >
-                    {actionStatusLabel[status]}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            {chair ? (
-              <div className="meeting-actions">
-                <button type="button" className="action secondary" onClick={() => beginAction(item)}>
-                  수정
-                </button>
-                <button
-                  type="button"
-                  className="action secondary"
-                  onClick={() => void send(`/api/meetings/${meetingId}/action-items/${item.id}`, 'DELETE')}
-                >
-                  삭제
-                </button>
-              </div>
-            ) : null}
+        ) : null}
+        {chair ? (
+          <div className="meeting-actions">
+            <button type="button" className="action secondary" onClick={() => beginAction(item)}>
+              수정
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              onClick={() => void send(`/api/meetings/${meetingId}/action-items/${item.id}`, 'DELETE')}
+            >
+              삭제
+            </button>
           </div>
-        ),
-      )}
-      {chair && actionEdit === 'new' ? (
-        <ActionForm
-          people={people}
-          task={task}
-          owner={owner}
-          due={due}
-          busy={busy}
-          onTask={setTask}
-          onOwner={setOwner}
-          onDue={setDue}
-          onSubmit={(event) => void saveAction(event)}
-          onCancel={() => setActionEdit(null)}
-        />
-      ) : null}
-      {chair && actionEdit === null ? (
-        <button type="button" className="action" onClick={() => beginAction()}>
-          실행과제 추가
-        </button>
-      ) : null}
+        ) : null}
+      </div>
+    ),
+  )
+  const noteBox = (
+    <>
       <p className="minute-label">공동 메모</p>
       {agenda.notes.map((item) => (
         <div key={item.id}>
@@ -2221,8 +2618,146 @@ function AgendaMinutes({
           </div>
         </form>
       ) : null}
+    </>
+  )
+
+  if (part === 'drafts') {
+    return (
+      <div>
+        {draftBox}
+        {transcriptBox}
+      </div>
+    )
+  }
+  if (part === 'notes') return <div>{noteBox}</div>
+  if (part === 'quick') {
+    if (!chair) return null
+    return (
+      <div>
+        <div className="meeting-actions">
+          {decisionEdit === null ? (
+            <button type="button" className="action" onClick={() => beginDecision('new', '')}>
+              + 결정
+            </button>
+          ) : null}
+          {actionEdit === null ? (
+            <button type="button" className="action" onClick={() => beginAction()}>
+              + 실행과제
+            </button>
+          ) : null}
+          {onPark ? (
+            <button type="button" className="action secondary" onClick={onPark}>
+              보류
+            </button>
+          ) : null}
+        </div>
+        {decisionEdit === 'new' ? (
+          <DecisionForm
+            value={decisionText}
+            busy={busy}
+            onChange={setDecisionText}
+            onSubmit={(event) => void saveDecision(event)}
+            onCancel={() => setDecisionEdit(null)}
+          />
+        ) : null}
+        {actionEdit === 'new' ? (
+          <ActionForm
+            people={people}
+            task={task}
+            owner={owner}
+            due={due}
+            busy={busy}
+            onTask={setTask}
+            onOwner={setOwner}
+            onDue={setDue}
+            onSubmit={(event) => void saveAction(event)}
+            onCancel={() => setActionEdit(null)}
+          />
+        ) : null}
+      </div>
+    )
+  }
+  if (part === 'record') {
+    return (
+      <div>
+        {summaryBox}
+        <p className="minute-label">결정 사항</p>
+        {decisionRows}
+        <p className="minute-label">실행과제</p>
+        {actionRows}
+      </div>
+    )
+  }
+
+  return (
+    <article className="agenda">
+      {draftBox}
+      <p>{agenda.title}</p>
+      {transcriptBox}
+      {summaryBox}
+      <p className="minute-label">결정 사항</p>
+      {decisionRows}
+      {chair && decisionEdit === 'new' ? (
+        <DecisionForm
+          value={decisionText}
+          busy={busy}
+          onChange={setDecisionText}
+          onSubmit={(event) => void saveDecision(event)}
+          onCancel={() => setDecisionEdit(null)}
+        />
+      ) : null}
+      {chair && decisionEdit === null ? (
+        <button type="button" className="action" onClick={() => beginDecision('new', '')}>
+          결정 추가
+        </button>
+      ) : null}
+      <p className="minute-label">실행과제</p>
+      {actionRows}
+      {chair && actionEdit === 'new' ? (
+        <ActionForm
+          people={people}
+          task={task}
+          owner={owner}
+          due={due}
+          busy={busy}
+          onTask={setTask}
+          onOwner={setOwner}
+          onDue={setDue}
+          onSubmit={(event) => void saveAction(event)}
+          onCancel={() => setActionEdit(null)}
+        />
+      ) : null}
+      {chair && actionEdit === null ? (
+        <button type="button" className="action" onClick={() => beginAction()}>
+          실행과제 추가
+        </button>
+      ) : null}
+      {noteBox}
     </article>
   )
+}
+
+function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaId: string; chair: boolean }) {
+  const [slide, setSlide] = useState<SlideItem | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setSlide(null)
+    if (!agendaId) return
+    fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
+      .then((data) => {
+        if (cancelled) return
+        setSlide(data?.slides.find((item) => item.agenda_id === agendaId) ?? null)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId, agendaId])
+
+  if (!slide) return null
+  return <PdfViewer meetingId={meetingId} slide={slide} chair={chair} hideClose onClose={() => {}} />
 }
 
 function TranscriptView({ texts }: { texts: string[] }) {
@@ -2482,12 +3017,48 @@ type PendingSegment = {
   failed: boolean
 }
 
+type RecordingView = {
+  currentId: string | null
+  elapsed: string
+  meter: ReactNode
+  mark: ReactNode
+  controls: ReactNode
+  segments: ReactNode
+  agendas: AgendaItem[]
+  shownElapsed: (agendaId: string) => number
+  selectAgenda: (id: string) => void
+}
+
 function clock(total: number) {
   const sec = Math.max(0, Math.floor(total))
   return `${Math.floor(sec / 60)}분 ${sec % 60}초`
 }
 
-function Recording({ meetingId, chair, live }: { meetingId: string; chair: boolean; live: boolean }) {
+function hms(total: number) {
+  const sec = Math.max(0, Math.floor(total))
+  return `${pad2(Math.floor(sec / 3600))}:${pad2(Math.floor((sec % 3600) / 60))}:${pad2(sec % 60)}`
+}
+
+function shortClock(total: number) {
+  const sec = Math.max(0, Math.floor(total))
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  if (h > 0) return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
+  return `${pad2(m)}:${pad2(s)}`
+}
+
+function Recording({
+  meetingId,
+  chair,
+  live,
+  children,
+}: {
+  meetingId: string
+  chair: boolean
+  live: boolean
+  children: (view: RecordingView) => ReactNode
+}) {
   const [info, setInfo] = useState<RecordingInfo | null>(null)
   const [agendas, setAgendas] = useState<AgendaItem[]>([])
   const [phase, setPhase] = useState<'idle' | 'recording' | 'paused'>('idle')
@@ -2888,48 +3459,45 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   }
 
   const serverBusy = info?.state === 'recording' || info?.state === 'paused'
+  const pieces = (info?.segments?.length ?? 0) + pending.length
 
-  return (
-    <div>
-      {info?.recording ? <p className="recording-live">● 녹음 중</p> : null}
-      {chair && live ? (
-        <div className="agendas">
-          {phase !== 'idle' ? (
-            <div className="mic-level" aria-hidden="true">
-              <span style={{ width: `${Math.round(level * 100)}%` }} />
-            </div>
-          ) : null}
-          <div className="meeting-actions">
-            {phase !== 'recording' ? (
-              <button type="button" className="action" onClick={() => void run(start)}>
-                시작
-              </button>
-            ) : (
-              <button type="button" className="action" onClick={() => void run(pause)}>
-                일시정지
-              </button>
-            )}
-            {phase !== 'idle' || serverBusy ? (
-              <button type="button" className="action secondary" onClick={() => void run(() => stopSession(meetingId))}>
-                종료
-              </button>
-            ) : null}
-          </div>
-          {failed > 0 ? <p>업로드 실패 {failed}</p> : null}
-          {agendas.map((agenda) => (
-            <button
-              key={agenda.id}
-              type="button"
-              className={currentId === agenda.id ? 'action' : 'action secondary'}
-              onClick={() => void run(() => selectAgenda(agenda.id))}
-            >
-              {agenda.title} · {clock(shownElapsed(agenda.id))}
-              {currentId === agenda.id ? ' · 현재 안건' : ''}
-            </button>
-          ))}
+  return children({
+    currentId,
+    agendas,
+    elapsed: hms((info?.total_sec ?? 0) + (phase !== 'idle' ? openSec : 0)),
+    shownElapsed,
+    selectAgenda: (id) => void run(() => selectAgenda(id)),
+    meter:
+      phase !== 'idle' ? (
+        <div className="mic-level" aria-hidden="true">
+          <span style={{ width: `${Math.round(level * 100)}%` }} />
         </div>
-      ) : null}
-      {chair && info?.segments && (live || info.segments.length > 0) ? (
+      ) : null,
+    mark: info?.recording || phase !== 'idle' ? <span className="recording-live">● 녹음 중</span> : null,
+    controls: (
+      <div className="room-rec">
+        <div className="meeting-actions">
+          {phase !== 'recording' ? (
+            <button type="button" className="action" onClick={() => void run(start)}>
+              시작
+            </button>
+          ) : (
+            <button type="button" className="action" onClick={() => void run(pause)}>
+              일시정지
+            </button>
+          )}
+          {phase !== 'idle' || serverBusy ? (
+            <button type="button" className="action secondary" onClick={() => void run(() => stopSession(meetingId))}>
+              종료
+            </button>
+          ) : null}
+        </div>
+        <p>조각 {pieces}개</p>
+        {failed > 0 ? <p>업로드 실패 {failed}</p> : null}
+      </div>
+    ),
+    segments:
+      chair && info?.segments && (live || info.segments.length > 0) ? (
         <div className="agendas">
           <p>총 {clock(info.total_sec ?? 0)}</p>
           {aiNotice ? <p>{aiNotice}</p> : null}
@@ -2960,12 +3528,323 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
             </article>
           ))}
         </div>
+      ) : null,
+  })
+}
+
+function MeetingRoom({
+  detail,
+  chair,
+  face,
+  onFace,
+  rec,
+  onBack,
+  onEdit,
+  onRemove,
+  onStatus,
+  onRespond,
+}: {
+  detail: MeetingDetail
+  chair: boolean
+  face: 'workspace' | 'overview' | 'eval'
+  onFace: (face: 'workspace' | 'overview' | 'eval') => void
+  rec: RecordingView
+  onBack: () => void
+  onEdit: () => void
+  onRemove: () => void
+  onStatus: (status: string) => void
+  onRespond: (response: 'yes' | 'no') => void
+}) {
+  const [more, setMore] = useState(false)
+  const [picked, setPicked] = useState('')
+  const [pane, setPane] = useState<'slides' | 'record' | 'drafts'>('slides')
+  const [rail, setRail] = useState<AgendaItem[]>([])
+  const [railTick, setRailTick] = useState(0)
+  const pickedTouched = useRef(false)
+  const ordered = [...rail].sort((a, b) => a.order_no - b.order_no)
+  const active = ordered.filter((item) => item.status !== 'parked')
+  const parked = ordered.filter((item) => item.status === 'parked')
+
+  useEffect(() => {
+    pickedTouched.current = false
+    setPicked('')
+    setRail([])
+    setPane('slides')
+    setMore(false)
+  }, [detail.id])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${detail.id}/agendas`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as AgendaItem[]) : []))
+      .then((rows) => {
+        if (!cancelled) setRail(rows)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [detail.id, railTick])
+
+  useEffect(() => {
+    if (pickedTouched.current) return
+    if (rec.currentId && rail.some((item) => item.id === rec.currentId)) setPicked(rec.currentId)
+  }, [rec.currentId, rail])
+
+  function choose(id: string) {
+    pickedTouched.current = true
+    setPicked(id)
+  }
+
+  async function park(id: string) {
+    const res = await fetch(`/api/meetings/${detail.id}/agendas/${id}/status`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'parked' }),
+    })
+    if (res.ok) setRailTick((value) => value + 1)
+  }
+
+  function railButton(item: AgendaItem) {
+    const on = picked === item.id
+    const now = rec.currentId === item.id
+    const elapsed = rec.shownElapsed(item.id)
+    const pct = item.minutes > 0 ? Math.min(100, (elapsed / (item.minutes * 60)) * 100) : 0
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className={`rail-item${on ? ' is-on' : ''}${now ? ' is-current' : ''}`}
+        onClick={() => choose(item.id)}
+      >
+        <span>
+          {item.status === 'done' ? '✓ ' : ''}
+          {item.title}
+        </span>
+        {now ? (
+          <>
+            <span className="rail-time">
+              {shortClock(elapsed)} / {shortClock(item.minutes * 60)}
+            </span>
+            <span className="rail-track">
+              <span style={{ width: `${pct}%` }} />
+            </span>
+          </>
+        ) : null}
+      </button>
+    )
+  }
+
+  return (
+    <div className="room">
+      <header className="room-bar">
+        <button type="button" className="action secondary" onClick={onBack}>
+          ← 목록
+        </button>
+        {detail.status === 'live' ? <span className="live-pip">● LIVE</span> : null}
+        <h2>
+          제{detail.round}차 {detail.title}
+        </h2>
+        {detail.status === 'live' ? <span className="room-clock">{rec.elapsed}</span> : null}
+        {rec.mark || rec.meter ? (
+          <span className="room-meter">
+            {rec.mark}
+            {rec.meter}
+          </span>
+        ) : null}
+        <span className="room-attend">
+          참석 {detail.yes_count}/{detail.total}
+        </span>
+        {chair ? (
+          <div className="room-more">
+            <button
+              type="button"
+              className="room-more-btn"
+              aria-expanded={more}
+              aria-label="회의 메뉴"
+              onClick={() => setMore((value) => !value)}
+            >
+              ⋯
+            </button>
+            {more ? (
+              <>
+                <button type="button" className="room-backdrop" aria-label="닫기" onClick={() => setMore(false)} />
+                <div className="room-menu">
+                  {(['scheduled', 'live', 'ended'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      className={detail.status === status ? 'action' : 'action secondary'}
+                      onClick={() => {
+                        setMore(false)
+                        onStatus(status)
+                      }}
+                    >
+                      {statusLabel[status]}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="action secondary"
+                    onClick={() => {
+                      setMore(false)
+                      onEdit()
+                    }}
+                  >
+                    수정
+                  </button>
+                  <button
+                    type="button"
+                    className="action secondary"
+                    onClick={() => {
+                      setMore(false)
+                      onRemove()
+                    }}
+                  >
+                    삭제
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </header>
+      <div className="room-faces">
+        <button type="button" aria-current={face === 'workspace' ? 'page' : undefined} onClick={() => onFace('workspace')}>
+          워크스페이스
+        </button>
+        <button type="button" aria-current={face === 'overview' ? 'page' : undefined} onClick={() => onFace('overview')}>
+          개요·안건 편집
+        </button>
+        <button type="button" aria-current={face === 'eval' ? 'page' : undefined} onClick={() => onFace('eval')}>
+          평가
+        </button>
+      </div>
+      {face === 'workspace' ? (
+        <div className="room-grid">
+          <aside className="room-rail">
+            <button type="button" className={picked === '' ? 'rail-item is-on' : 'rail-item'} onClick={() => choose('')}>
+              회의 전체
+            </button>
+            {active.map(railButton)}
+            {parked.length > 0 ? <p className="rail-label">보류함</p> : null}
+            {parked.map(railButton)}
+            {chair && detail.status === 'live' && picked && picked !== rec.currentId ? (
+              <button type="button" className="action rail-set" onClick={() => rec.selectAgenda(picked)}>
+                현재 안건으로 지정
+              </button>
+            ) : null}
+          </aside>
+          <Minutes meetingId={detail.id} chair={chair} onPark={(id) => void park(id)}>
+            {(board) => {
+              const piece = picked ? board.piece(picked) : null
+              const count = picked ? (piece?.count ?? 0) : board.wholeCount
+              const topic = picked ? (rail.find((item) => item.id === picked)?.title ?? '') : '회의 전체'
+              return (
+                <>
+                  <section className="room-stage">
+                    <h3 className="room-topic">{topic}</h3>
+                    <div className="room-panes">
+                      <button
+                        type="button"
+                        aria-current={pane === 'slides' ? 'page' : undefined}
+                        onClick={() => setPane('slides')}
+                      >
+                        발표 자료
+                      </button>
+                      <button
+                        type="button"
+                        aria-current={pane === 'record' ? 'page' : undefined}
+                        onClick={() => setPane('record')}
+                      >
+                        회의록
+                      </button>
+                      <button
+                        type="button"
+                        aria-current={pane === 'drafts' ? 'page' : undefined}
+                        onClick={() => setPane('drafts')}
+                      >
+                        AI 초안 ({count})
+                      </button>
+                    </div>
+                    <div className="room-pane">
+                      {pane === 'slides' ? <SlideFocus meetingId={detail.id} agendaId={picked} chair={chair} /> : null}
+                      {pane === 'record' ? (picked ? piece?.record : null) : null}
+                      {pane === 'drafts' ? (picked ? piece?.drafts : board.wholeDrafts) : null}
+                    </div>
+                  </section>
+                  <aside className="room-side">
+                    {chair && detail.status === 'live' ? rec.controls : null}
+                    {picked ? piece?.notes : null}
+                    {picked ? piece?.quick : null}
+                  </aside>
+                </>
+              )
+            }}
+          </Minutes>
+        </div>
+      ) : null}
+      {face === 'overview' ? (
+        <div className="room-stack">
+          <section className="room-card">
+            <h3>회의 정보</h3>
+            {detail.status !== 'ended' ? <p>{dday(detail.starts_at)}</p> : null}
+            <p>{detail.starts_at.replace('T', ' ')}</p>
+            {detail.location ? <p>{detail.location}</p> : null}
+            {detail.online_url ? (
+              <p>
+                <a href={detail.online_url}>{detail.online_url}</a>
+              </p>
+            ) : null}
+            {detail.description ? <p>{detail.description}</p> : null}
+            <p>{statusLabel[detail.status] ?? detail.status}</p>
+            <p>
+              참석 {detail.yes_count}/{detail.total}
+            </p>
+            <div className="meeting-actions">
+              <button
+                type="button"
+                className={detail.mine === 'yes' ? 'action' : 'action secondary'}
+                onClick={() => onRespond('yes')}
+              >
+                참석
+              </button>
+              <button
+                type="button"
+                className={detail.mine === 'no' ? 'action' : 'action secondary'}
+                onClick={() => onRespond('no')}
+              >
+                불참
+              </button>
+            </div>
+          </section>
+          <section className="room-card">
+            <Agendas meetingId={detail.id} chair={chair} />
+          </section>
+          <section className="room-card">
+            <Slides meetingId={detail.id} chair={chair} />
+          </section>
+          <section className="room-card">
+            <Minutes meetingId={detail.id} chair={chair} />
+          </section>
+          {rec.segments ? <section className="room-card">{rec.segments}</section> : null}
+        </div>
+      ) : null}
+      {face === 'eval' ? (
+        <div className="room-stack">
+          {detail.status === 'ended' ? (
+            <Evaluation meetingId={detail.id} chair={chair} />
+          ) : (
+            <p className="pending">준비 중</p>
+          )}
+        </div>
       ) : null}
     </div>
   )
 }
 
-function JoinPage() {
+function JoinPage({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: ThemeName) => void }) {
   const code = new URLSearchParams(window.location.search).get('code')?.trim() ?? ''
   const [view, setView] = useState<JoinView>(code ? 'loading' : 'invalid')
   const [name, setName] = useState('')
@@ -3020,7 +3899,7 @@ function JoinPage() {
   }
 
   if (view === 'loading') return <main />
-  if (view === 'active') return <HomeScreen />
+  if (view === 'active') return <HomeScreen theme={theme} onTheme={onTheme} />
 
   return (
     <main className="join">

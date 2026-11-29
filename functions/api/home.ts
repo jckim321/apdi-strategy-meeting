@@ -1,0 +1,153 @@
+import { activeMember, json, type Env } from '../../server/gate.ts'
+import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
+
+type NextRow = {
+  id: string
+  round: number
+  title: string
+  starts_at: string
+  location: string | null
+  online_url: string | null
+  yes_count: number
+}
+
+type AgendaRow = { id: string; title: string; minutes: number }
+type CountRow = { count: number }
+type ExecutionRow = { total: number; done: number; progress: number; delayed: number }
+
+export const onRequestGet = async (context: { request: Request; env: Env }): Promise<Response> => {
+  const member = await activeMember(context.env, context.request)
+  if (!member) return json(null, 403)
+  const chair = member.role === 'chair'
+
+  const nextRow = await context.env.DB.prepare(
+    `SELECT id, round, title, starts_at, location, online_url,
+            (SELECT COUNT(*) FROM attendance WHERE meeting_id = meetings.id AND response = 'yes') AS yes_count
+     FROM meetings
+     WHERE status = 'scheduled'
+     ORDER BY starts_at, round
+     LIMIT 1`,
+  ).first<NextRow>()
+
+  let next: Record<string, unknown> | null = null
+  if (nextRow) {
+    const agendas = await context.env.DB.prepare(
+      `SELECT id, title, minutes FROM agendas WHERE meeting_id = ? ORDER BY order_no`,
+    )
+      .bind(nextRow.id)
+      .all<AgendaRow>()
+    const slides = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM slides WHERE meeting_id = ?`,
+    )
+      .bind(nextRow.id)
+      .first<CountRow>()
+    const notes = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM notes WHERE meeting_id = ?`,
+    )
+      .bind(nextRow.id)
+      .first<CountRow>()
+    const members = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM members WHERE status = 'active'`,
+    ).first<CountRow>()
+    const agendaRows = agendas.results ?? []
+    next = {
+      id: nextRow.id,
+      round: nextRow.round,
+      title: nextRow.title,
+      starts_at: nextRow.starts_at,
+      place: nextRow.location || nextRow.online_url || null,
+      yes_count: countOf(nextRow.yes_count),
+      total: countOf(members?.count),
+      slide_count: countOf(slides?.count),
+      agenda_count: agendaRows.length,
+      note_count: countOf(notes?.count),
+      agendas: agendaRows.map((agenda) => ({
+        id: agenda.id,
+        title: agenda.title,
+        minutes: countOf(agenda.minutes),
+      })),
+    }
+  }
+
+  const actions = await context.env.DB.prepare(
+    `SELECT COUNT(*) AS count FROM action_items
+     WHERE owner_email = ? AND status != 'done'
+       AND due_date IS NOT NULL AND due_date <= date('now', '+7 days')`,
+  )
+    .bind(member.email)
+    .first<CountRow>()
+
+  let pendingMembers = 0
+  let minutesWaiting = 0
+  let minutesMeetingId: string | null = null
+  if (chair) {
+    const pending = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM members WHERE status = 'pending'`,
+    ).first<CountRow>()
+    pendingMembers = countOf(pending?.count)
+    const openMinutes = await context.env.DB.prepare(
+      `SELECT id FROM meetings
+       WHERE status = 'ended'
+         AND NOT EXISTS (
+           SELECT 1 FROM minutes
+           WHERE minutes.meeting_id = meetings.id AND minutes.status = 'confirmed'
+         )
+       ORDER BY starts_at DESC, round DESC`,
+    ).all<{ id: string }>()
+    const minuteRows = openMinutes.results ?? []
+    minutesWaiting = minuteRows.length
+    minutesMeetingId = minuteRows[0]?.id ?? null
+  }
+
+  let evaluationsDue = 0
+  let evaluationMeetingId: string | null = null
+  for (const meeting of await endedMeetings(context.env)) {
+    if (await hasResponded(context.env, meeting.id, member.email)) continue
+    evaluationsDue += 1
+    if (!evaluationMeetingId) evaluationMeetingId = meeting.id
+  }
+
+  const executionRow = await context.env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done,
+            SUM(CASE WHEN status IN ('todo', 'doing') THEN 1 ELSE 0 END) AS progress,
+            SUM(CASE WHEN status = 'delayed' THEN 1 ELSE 0 END) AS delayed
+     FROM action_items`,
+  ).first<ExecutionRow>()
+  const total = countOf(executionRow?.total)
+  const execution =
+    total > 0
+      ? {
+          total,
+          done: countOf(executionRow?.done),
+          progress: countOf(executionRow?.progress),
+          delayed: countOf(executionRow?.delayed),
+        }
+      : null
+
+  const quality = []
+  for (const meeting of await publishedMeetings(context.env)) {
+    const results = await loadResults(context.env, meeting.id)
+    if (!results) continue
+    quality.push({ round: meeting.round, title: meeting.title, average: results.overall })
+    if (quality.length === 6) break
+  }
+  quality.reverse()
+
+  return json({
+    next,
+    pending_members: pendingMembers,
+    actions_due: countOf(actions?.count),
+    minutes_waiting: minutesWaiting,
+    minutes_meeting_id: minutesMeetingId,
+    evaluations_due: evaluationsDue,
+    evaluation_meeting_id: evaluationMeetingId,
+    execution,
+    quality,
+  })
+}
+
+function countOf(value: unknown) {
+  const count = Number(value)
+  return Number.isFinite(count) ? count : 0
+}
