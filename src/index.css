@@ -374,6 +374,12 @@ button {
   font-weight: 650;
 }
 
+.recording-live {
+  margin: 0 0 12px;
+  color: #9b2335;
+  font-weight: 650;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;

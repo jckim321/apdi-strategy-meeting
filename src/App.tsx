@@ -528,6 +528,7 @@ function Meetings({ role }: { role: string }) {
   if (detail && list) {
     return (
       <div className="meeting">
+        <Recording meetingId={detail.id} chair={chair} live={detail.status === 'live'} />
         <button type="button" className="action secondary" onClick={() => setDetail(null)}>
           목록
         </button>
@@ -1707,6 +1708,439 @@ function ActionForm({
         </button>
       </div>
     </form>
+  )
+}
+
+type RecordingSegment = {
+  id: string
+  seq: number
+  agenda_id: string | null
+  agenda_title: string | null
+  started_at: string
+  duration_sec: number
+}
+
+type RecordingInfo = {
+  recording: boolean
+  state?: string
+  current_agenda_id?: string | null
+  total_sec?: number
+  segments?: RecordingSegment[]
+}
+
+type PendingSegment = {
+  id: string
+  blob: Blob
+  agendaId: string | null
+  startedAt: string
+  durationSec: number
+  failed: boolean
+}
+
+function clock(total: number) {
+  const sec = Math.max(0, Math.floor(total))
+  return `${Math.floor(sec / 60)}분 ${sec % 60}초`
+}
+
+function Recording({ meetingId, chair, live }: { meetingId: string; chair: boolean; live: boolean }) {
+  const [info, setInfo] = useState<RecordingInfo | null>(null)
+  const [agendas, setAgendas] = useState<AgendaItem[]>([])
+  const [phase, setPhase] = useState<'idle' | 'recording' | 'paused'>('idle')
+  const [currentId, setCurrentId] = useState<string | null>(null)
+  const [failed, setFailed] = useState(0)
+  const [pending, setPending] = useState<PendingSegment[]>([])
+  const [openSec, setOpenSec] = useState(0)
+  const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const [playing, setPlaying] = useState<string | null>(null)
+  const audioUrlRef = useRef<string | null>(null)
+  const phaseRef = useRef(phase)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const wakeRef = useRef<{ release: () => Promise<void> } | null>(null)
+  const startedAtRef = useRef('')
+  const originRef = useRef(0)
+  const accumulatedRef = useRef(0)
+  const agendaRef = useRef<string | null>(null)
+  const queueRef = useRef<PendingSegment[]>([])
+  const pumpingRef = useRef(false)
+  const chainRef = useRef(Promise.resolve())
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    phaseRef.current = phase
+  }, [phase])
+
+  async function reload() {
+    const res = await fetch(`/api/meetings/${meetingId}/recordings`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as RecordingInfo
+    if (!mountedRef.current) return
+    setInfo(data)
+    if (!agendaRef.current && data.current_agenda_id) {
+      agendaRef.current = data.current_agenda_id
+      setCurrentId(data.current_agenda_id)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      void fetch(`/api/meetings/${meetingId}/recordings`, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? ((await res.json()) as RecordingInfo) : null))
+        .then((data) => {
+          if (cancelled || !data) return
+          setInfo(data)
+          if (!agendaRef.current && data.current_agenda_id) {
+            agendaRef.current = data.current_agenda_id
+            setCurrentId(data.current_agenda_id)
+          }
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, 5000)
+    if (chair && live) {
+      void fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? ((await res.json()) as AgendaItem[]) : []))
+        .then((rows) => {
+          if (!cancelled) setAgendas(rows)
+        })
+        .catch(() => {})
+    }
+    const retry = window.setInterval(() => {
+      if (queueRef.current.some((item) => item.failed)) void pump()
+    }, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.clearInterval(retry)
+    }
+  }, [meetingId, chair, live])
+
+  useEffect(() => {
+    if (phase !== 'recording') return
+    const timer = window.setInterval(() => {
+      setOpenSec(Math.round(elapsedMs() / 1000))
+      if (elapsedMs() >= 10 * 60 * 1000) void run(() => rotate())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [phase])
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && phaseRef.current !== 'idle') void lockScreen()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
+  useEffect(() => {
+    const id = meetingId
+    return () => {
+      if (phaseRef.current !== 'idle') void stopSession(id)
+    }
+  }, [meetingId])
+
+  useEffect(() => {
+    if (live || phaseRef.current === 'idle') return
+    void stopSession(meetingId)
+  }, [live, meetingId])
+
+  function elapsedMs() {
+    const running = phaseRef.current === 'recording' ? Date.now() - originRef.current : 0
+    return accumulatedRef.current + running
+  }
+
+  function run(task: () => Promise<void>) {
+    const next = chainRef.current.then(task, task)
+    chainRef.current = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  async function postState(id: string, state: 'recording' | 'paused' | 'idle') {
+    await fetch(`/api/meetings/${id}/recording`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    })
+  }
+
+  async function lockScreen() {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> }
+    }
+    if (!nav.wakeLock) return
+    try {
+      wakeRef.current = await nav.wakeLock.request('screen')
+    } catch {
+      wakeRef.current = null
+    }
+  }
+
+  function beginRecorder(stream: MediaStream) {
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+      ? 'audio/webm;codecs=opus'
+      : 'audio/webm'
+    const recorder = new MediaRecorder(stream, { mimeType: mime })
+    recorder.start()
+    recorderRef.current = recorder
+    startedAtRef.current = new Date().toISOString()
+    originRef.current = Date.now()
+    accumulatedRef.current = 0
+    setOpenSec(0)
+  }
+
+  function stopRecorder(recorder: MediaRecorder) {
+    return new Promise<Blob>((resolve) => {
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data)
+      }
+      recorder.onstop = () => resolve(new Blob(chunks, { type: 'audio/webm' }))
+      if (recorder.state === 'inactive') resolve(new Blob(chunks, { type: 'audio/webm' }))
+      else recorder.stop()
+    })
+  }
+
+  async function upload(item: PendingSegment) {
+    const body = new FormData()
+    body.set('id', item.id)
+    body.set('agenda_id', item.agendaId ?? '')
+    body.set('started_at', item.startedAt)
+    body.set('duration_sec', String(item.durationSec))
+    body.set('file', new File([item.blob], `${item.id}.webm`, { type: 'audio/webm' }))
+    const res = await fetch(`/api/meetings/${meetingId}/recordings`, {
+      method: 'POST',
+      cache: 'no-store',
+      body,
+    })
+    return res.ok
+  }
+
+  async function pump() {
+    if (pumpingRef.current) return
+    pumpingRef.current = true
+    try {
+      while (queueRef.current.length > 0) {
+        const item = queueRef.current[0]
+        const ok = await upload(item)
+        if (!ok) {
+          item.failed = true
+          publishQueue()
+          break
+        }
+        queueRef.current.shift()
+        publishQueue()
+        await reload()
+      }
+    } finally {
+      pumpingRef.current = false
+    }
+  }
+
+  async function cut(agendaId: string | null) {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state === 'inactive') return
+    if (phaseRef.current === 'recording') accumulatedRef.current += Date.now() - originRef.current
+    const durationSec = Math.max(0, Math.round(accumulatedRef.current / 1000))
+    const startedAt = startedAtRef.current
+    const blob = await stopRecorder(recorder)
+    recorderRef.current = null
+    accumulatedRef.current = 0
+    if (blob.size === 0) return
+    queueRef.current.push({
+      id: crypto.randomUUID(),
+      blob,
+      agendaId,
+      startedAt,
+      durationSec,
+      failed: false,
+    })
+    publishQueue()
+    void pump()
+  }
+
+  async function rotate() {
+    if (phaseRef.current !== 'recording') return
+    const agendaId = agendaRef.current
+    await cut(agendaId)
+    if (phaseRef.current === 'recording' && streamRef.current) beginRecorder(streamRef.current)
+  }
+
+  async function stopSession(id: string) {
+    if (phaseRef.current === 'recording') accumulatedRef.current += Date.now() - originRef.current
+    const agendaId = agendaRef.current
+    phaseRef.current = 'idle'
+    if (mountedRef.current) setPhase('idle')
+    await cut(agendaId)
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    try {
+      await wakeRef.current?.release()
+    } catch {
+      wakeRef.current = null
+    }
+    wakeRef.current = null
+    await postState(id, 'idle')
+    await reload()
+  }
+
+  async function start() {
+    if (phaseRef.current === 'paused') {
+      if (recorderRef.current && recorderRef.current.state === 'paused') {
+        originRef.current = Date.now()
+        recorderRef.current.resume()
+      } else if (streamRef.current) {
+        beginRecorder(streamRef.current)
+      }
+      phaseRef.current = 'recording'
+      setPhase('recording')
+      await lockScreen()
+      await postState(meetingId, 'recording')
+      await reload()
+      return
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    streamRef.current = stream
+    beginRecorder(stream)
+    phaseRef.current = 'recording'
+    setPhase('recording')
+    await lockScreen()
+    await postState(meetingId, 'recording')
+    await reload()
+  }
+
+  async function pause() {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state !== 'recording') return
+    accumulatedRef.current += Date.now() - originRef.current
+    recorder.pause()
+    phaseRef.current = 'paused'
+    setPhase('paused')
+    await postState(meetingId, 'paused')
+    await reload()
+  }
+
+  async function selectAgenda(id: string) {
+    if (agendaRef.current === id) return
+    const previous = agendaRef.current
+    const was = phaseRef.current
+    if (was !== 'idle') await cut(previous)
+    agendaRef.current = id
+    setCurrentId(id)
+    if (was === 'recording' && streamRef.current) beginRecorder(streamRef.current)
+    await fetch(`/api/meetings/${meetingId}/current-agenda`, {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agenda_id: id }),
+    })
+    await reload()
+  }
+
+  async function play(id: string) {
+    const res = await fetch(`/api/meetings/${meetingId}/recordings/${id}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const url = URL.createObjectURL(await res.blob())
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
+    audioUrlRef.current = url
+    setAudioUrl(url)
+    setPlaying(id)
+  }
+
+  async function download(segment: RecordingSegment) {
+    const res = await fetch(`/api/meetings/${meetingId}/recordings/${segment.id}?download=1`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) return
+    const url = URL.createObjectURL(await res.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${segment.seq}.webm`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function publishQueue() {
+    if (!mountedRef.current) return
+    setPending(queueRef.current.slice())
+    setFailed(queueRef.current.filter((row) => row.failed).length)
+  }
+
+  function shownElapsed(agendaId: string) {
+    const saved = (info?.segments ?? [])
+      .filter((segment) => segment.agenda_id === agendaId)
+      .reduce((sum, segment) => sum + segment.duration_sec, 0)
+    const waiting = pending
+      .filter((segment) => segment.agendaId === agendaId)
+      .reduce((sum, segment) => sum + segment.durationSec, 0)
+    const open = currentId === agendaId && phase !== 'idle' ? openSec : 0
+    return saved + waiting + open
+  }
+
+  const serverBusy = info?.state === 'recording' || info?.state === 'paused'
+
+  return (
+    <div>
+      {info?.recording ? <p className="recording-live">● 녹음 중</p> : null}
+      {chair && live ? (
+        <div className="agendas">
+          <div className="meeting-actions">
+            {phase !== 'recording' ? (
+              <button type="button" className="action" onClick={() => void run(start)}>
+                시작
+              </button>
+            ) : (
+              <button type="button" className="action" onClick={() => void run(pause)}>
+                일시정지
+              </button>
+            )}
+            {phase !== 'idle' || serverBusy ? (
+              <button type="button" className="action secondary" onClick={() => void run(() => stopSession(meetingId))}>
+                종료
+              </button>
+            ) : null}
+          </div>
+          {failed > 0 ? <p>업로드 실패 {failed}</p> : null}
+          {agendas.map((agenda) => (
+            <button
+              key={agenda.id}
+              type="button"
+              className={currentId === agenda.id ? 'action' : 'action secondary'}
+              onClick={() => void run(() => selectAgenda(agenda.id))}
+            >
+              {agenda.title} · {clock(shownElapsed(agenda.id))}
+              {currentId === agenda.id ? ' · 현재 안건' : ''}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {chair && info?.segments && (live || info.segments.length > 0) ? (
+        <div className="agendas">
+          <p>총 {clock(info.total_sec ?? 0)}</p>
+          {info.segments.map((segment) => (
+            <article className="agenda" key={segment.id}>
+              <p>
+                {segment.seq} · {segment.agenda_title} · {clock(segment.duration_sec)}
+              </p>
+              <div className="meeting-actions">
+                <button type="button" className="action secondary" onClick={() => void play(segment.id)}>
+                  재생
+                </button>
+                <button type="button" className="action secondary" onClick={() => void download(segment)}>
+                  내려받기
+                </button>
+              </div>
+              {playing === segment.id && audioUrl ? <audio controls src={audioUrl} /> : null}
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
