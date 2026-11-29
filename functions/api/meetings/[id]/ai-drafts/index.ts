@@ -1,15 +1,9 @@
 import { activeMember, json, type Env } from '../../../../../server/gate.ts'
-import {
-  QUOTA_MESSAGE,
-  draftFromSource,
-  matchOwner,
-  type AiEnv,
-  type ParsedDraft,
-} from '../../../../../server/ai.ts'
+import { draftFromSource, matchOwner, type AiEnv, type ParsedDraft } from '../../../../../server/ai.ts'
 import { chairOfMeeting, dueDate, meetingExists, routeParam } from '../minutes/index.ts'
 
 type AgendaRow = { id: string; title: string }
-type SourceRow = { agenda_id: string; text: string }
+type SourceRow = { agenda_id: string | null; text: string }
 type NoteRow = { agenda_id: string; name: string | null; content: string }
 type MemberName = { email: string; name: string }
 type DraftRow = {
@@ -78,7 +72,7 @@ export const onRequestPost = async (context: {
     `SELECT transcripts.agenda_id AS agenda_id, transcripts.text AS text
      FROM transcripts
      JOIN recordings ON recordings.id = transcripts.recording_id
-     WHERE transcripts.meeting_id = ? AND transcripts.agenda_id IS NOT NULL
+     WHERE transcripts.meeting_id = ?
      ORDER BY recordings.seq`,
   )
     .bind(meetingId)
@@ -97,8 +91,7 @@ export const onRequestPost = async (context: {
   ).all<MemberName>()
   const names = members.results ?? []
 
-  const batches: { agendaId: string; drafts: ParsedDraft[] }[] = []
-  let hadSource = false
+  const jobs: { agendaId: string; title: string; transcript: string; notes: string }[] = []
   for (const agenda of agendas.results ?? []) {
     const transcript = (transcripts.results ?? [])
       .filter((row) => row.agenda_id === agenda.id)
@@ -109,43 +102,90 @@ export const onRequestPost = async (context: {
       .map((row) => `${row.name ?? ''}: ${row.content}`)
       .join('\n')
     if (!transcript.trim() && !noteText.trim()) continue
-    hadSource = true
-    const result = await draftFromSource(context.env, {
-      title: agenda.title,
-      transcript,
-      notes: noteText,
-      names: names.map((member) => member.name),
-    })
-    if (result.quota) return json({ message: QUOTA_MESSAGE }, 429)
-    if (!result.ok) continue
-    batches.push({ agendaId: agenda.id, drafts: result.drafts })
+    jobs.push({ agendaId: agenda.id, title: agenda.title, transcript, notes: noteText })
   }
-  if (hadSource && batches.length === 0) return json(null, 400)
+  const loose = (transcripts.results ?? [])
+    .filter((row) => !row.agenda_id)
+    .map((row) => row.text)
+    .join('\n')
+  if (loose.trim()) jobs.push({ agendaId: '', title: '회의 전체', transcript: loose, notes: '' })
 
-  for (const batch of batches) {
-    await context.env.DB.prepare(
-      `UPDATE ai_drafts SET state = 'discarded'
-       WHERE meeting_id = ? AND agenda_id = ? AND state = 'pending'`,
-    )
-      .bind(meetingId, batch.agendaId)
-      .run()
-    for (const draft of batch.drafts) {
-      const due = dueDate(draft.due)
-      await context.env.DB.prepare(
-        `INSERT INTO ai_drafts (id, meeting_id, agenda_id, kind, content, owner_email, due_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          crypto.randomUUID(),
-          meetingId,
-          batch.agendaId,
-          draft.kind,
-          draft.content,
-          draft.kind === 'action' ? matchOwner(names, draft.ownerName) : null,
-          draft.kind === 'action' && due ? due : null,
-        )
-        .run()
-    }
-  }
-  return json({ ok: true })
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (payload: unknown) => {
+        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`))
+      }
+      try {
+        if (jobs.length === 0) {
+          send({ type: 'empty' })
+          return
+        }
+        send({ type: 'progress', total: jobs.length, done: 0 })
+        const batches: { agendaId: string; drafts: ParsedDraft[] }[] = []
+        for (let index = 0; index < jobs.length; index += 1) {
+          const job = jobs[index]
+          const result = await draftFromSource(context.env, {
+            title: job.title,
+            transcript: job.transcript,
+            notes: job.notes,
+            names: names.map((member) => member.name),
+          })
+          if (result.quota) {
+            send({ type: 'quota' })
+            return
+          }
+          if (!result.ok) {
+            send({ type: 'fail', name: job.title, reason: result.reason })
+          } else {
+            batches.push({ agendaId: job.agendaId, drafts: result.drafts })
+          }
+          send({ type: 'progress', total: jobs.length, done: index + 1 })
+        }
+        let created = 0
+        for (const batch of batches) {
+          await context.env.DB.prepare(
+            `UPDATE ai_drafts SET state = 'discarded'
+             WHERE meeting_id = ? AND agenda_id = ? AND state = 'pending'`,
+          )
+            .bind(meetingId, batch.agendaId)
+            .run()
+          for (const draft of batch.drafts) {
+            const due = dueDate(draft.due)
+            await context.env.DB.prepare(
+              `INSERT INTO ai_drafts (id, meeting_id, agenda_id, kind, content, owner_email, due_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+              .bind(
+                crypto.randomUUID(),
+                meetingId,
+                batch.agendaId,
+                draft.kind,
+                draft.content,
+                draft.kind === 'action' ? matchOwner(names, draft.ownerName) : null,
+                draft.kind === 'action' && due ? due : null,
+              )
+              .run()
+            created += 1
+          }
+        }
+        send({ type: 'done', created })
+      } catch (error) {
+        console.log(error instanceof Error ? error.message : error)
+        send({
+          type: 'fail',
+          name: '',
+          reason: error instanceof Error && error.message ? error.message : '요청에 실패했습니다',
+        })
+      } finally {
+        controller.close()
+      }
+    },
+  })
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  })
 }

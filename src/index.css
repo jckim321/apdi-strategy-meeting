@@ -402,6 +402,14 @@ button {
   font-weight: 700;
 }
 
+.ai-drafts {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 2px solid #0b6e79;
+  border-radius: 12px;
+  background: #f3fbfb;
+}
+
 .transcript {
   white-space: pre-wrap;
 }

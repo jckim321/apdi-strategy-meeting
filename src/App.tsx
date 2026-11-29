@@ -1322,6 +1322,11 @@ const draftKindLabel: Record<string, string> = {
   action: '실행과제 후보',
   unresolved: '미결 사항',
 }
+const draftKindOrder = ['summary', 'decision', 'action', 'unresolved']
+
+function orderedDrafts(rows: AiDraft[]) {
+  return rows.slice().sort((left, right) => draftKindOrder.indexOf(left.kind) - draftKindOrder.indexOf(right.kind))
+}
 const quotaMessage = '오늘 AI 사용 한도에 도달했습니다'
 const recorderChunks = new WeakMap<MediaRecorder, Blob[]>()
 
@@ -1351,6 +1356,10 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [transcriptsReady, setTranscriptsReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [aiNotice, setAiNotice] = useState('')
+  const [draftNote, setDraftNote] = useState('')
+  const [draftFails, setDraftFails] = useState<{ name: string; reason: string }[]>([])
+  const [meetingPeople, setMeetingPeople] = useState<ListedMember[]>([])
+  const needsMeetingPeople = chair && drafts.some((draft) => draft.agenda_id === '' && draft.kind === 'action')
 
   async function load() {
     const res = await fetch(`/api/meetings/${meetingId}/minutes`, { cache: 'no-store' })
@@ -1411,16 +1420,73 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     }
   }, [meetingId, chair])
 
+  useEffect(() => {
+    if (!needsMeetingPeople) return
+    let cancelled = false
+    fetch('/api/members', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as ListedMember[]) : []))
+      .then((rows) => {
+        if (!cancelled) setMeetingPeople(rows.filter((person) => person.status === 'active'))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [needsMeetingPeople])
+
   async function makeDrafts() {
     setBusy(true)
-    setAiNotice('')
+    setDraftNote('')
+    setDraftFails([])
+    let finished = false
     try {
       const res = await fetch(`/api/meetings/${meetingId}/ai-drafts`, { method: 'POST', cache: 'no-store' })
-      if (res.status === 429) {
-        setAiNotice(quotaMessage)
+      if (!res.ok || !res.body) {
+        let reason = ''
+        try {
+          const body = (await res.json()) as { message?: unknown }
+          if (typeof body.message === 'string') reason = body.message
+        } catch {
+          reason = ''
+        }
+        setDraftNote(res.status === 429 ? quotaMessage : `AI 초안 생성 실패: ${reason || '요청에 실패했습니다'}`)
         return
       }
-      if (res.ok) await loadDrafts()
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const failures: { name: string; reason: string }[] = []
+      const take = (line: string) => {
+        if (!line.trim()) return
+        const event = JSON.parse(line) as {
+          type?: string
+          total?: number
+          done?: number
+          name?: string
+          reason?: string
+          created?: number
+        }
+        if (event.type === 'progress') setDraftNote(`안건 ${event.total}개 중 ${event.done}개 정리 중…`)
+        else if (event.type === 'fail') {
+          failures.push({ name: event.name ?? '', reason: event.reason ?? '' })
+          setDraftFails(failures.slice())
+        } else if (event.type === 'empty') setDraftNote('정리할 받아쓰기가 없습니다')
+        else if (event.type === 'quota') setDraftNote(quotaMessage)
+        else if (event.type === 'done') {
+          finished = true
+          setDraftNote(`AI 초안 ${event.created}건이 만들어졌습니다`)
+        }
+      }
+      while (true) {
+        const step = await reader.read()
+        if (step.done) break
+        buffer += decoder.decode(step.value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) take(line)
+      }
+      if (buffer.trim()) take(buffer)
+      if (finished) await loadDrafts()
     } finally {
       setBusy(false)
     }
@@ -1466,6 +1532,8 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const doneCount = transcripts.filter((item) => item.text !== null).length
   const failedCount = transcripts.filter((item) => item.retry).length
   const hasTranscript = transcripts.some((item) => item.text?.trim())
+  const meetingDrafts = drafts.filter((draft) => draft.agenda_id === '')
+  const looseTexts = transcripts.filter((item) => !item.agenda_id && item.text?.trim()).map((item) => item.text ?? '')
 
   return (
     <div className="agendas">
@@ -1492,6 +1560,12 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           </button>
           {transcriptsReady && !hasTranscript ? <p>받아쓰기 내용이 없습니다</p> : null}
           {aiNotice ? <p>{aiNotice}</p> : null}
+          {draftNote ? <p>{draftNote}</p> : null}
+          {draftFails.map((fail, index) => (
+            <p key={`${fail.name}-${index}`}>
+              {fail.name ? `${fail.name}: ` : ''}AI 초안 생성 실패: {fail.reason}
+            </p>
+          ))}
         </div>
       ) : null}
       {doc.status === 'confirmed' ? <p>확정</p> : null}
@@ -1507,10 +1581,28 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           </button>
         </div>
       ) : null}
-      {chair && transcripts.some((item) => !item.agenda_id && item.text) ? (
-        <TranscriptView
-          texts={transcripts.filter((item) => !item.agenda_id && item.text).map((item) => item.text ?? '')}
-        />
+      {meetingDrafts.length > 0 || looseTexts.length > 0 ? (
+        <article className="agenda">
+          <p>회의 전체</p>
+          {chair && looseTexts.length > 0 ? <TranscriptView texts={looseTexts} /> : null}
+          {meetingDrafts.length > 0 ? (
+            <div className="ai-drafts">
+              <p className="minute-label">AI 초안</p>
+              {orderedDrafts(meetingDrafts).map((draft) => (
+                <DraftCard
+                  key={draft.id}
+                  meetingId={meetingId}
+                  draft={draft}
+                  chair={chair}
+                  people={meetingPeople}
+                  agendas={doc.agendas}
+                  busy={busy}
+                  onDone={load}
+                />
+              ))}
+            </div>
+          ) : null}
+        </article>
       ) : null}
       {doc.agendas.map((agenda) => (
         <AgendaMinutes
@@ -1669,12 +1761,10 @@ function AgendaMinutes({
 
   return (
     <article className="agenda">
-      <p>{agenda.title}</p>
-      {chair && transcripts.length > 0 ? <TranscriptView texts={transcripts} /> : null}
       {drafts.length > 0 ? (
-        <div>
+        <div className="ai-drafts">
           <p className="minute-label">AI 초안</p>
-          {drafts.map((draft) => (
+          {orderedDrafts(drafts).map((draft) => (
             <DraftCard
               key={draft.id}
               meetingId={meetingId}
@@ -1687,6 +1777,8 @@ function AgendaMinutes({
           ))}
         </div>
       ) : null}
+      <p>{agenda.title}</p>
+      {chair && transcripts.length > 0 ? <TranscriptView texts={transcripts} /> : null}
       {chair ? (
         <form className="meeting-form" onSubmit={(event) => void saveSummary(event)}>
           <label>
@@ -1885,6 +1977,7 @@ function DraftCard({
   draft,
   chair,
   people,
+  agendas,
   busy,
   onDone,
 }: {
@@ -1892,13 +1985,17 @@ function DraftCard({
   draft: AiDraft
   chair: boolean
   people: ListedMember[]
+  agendas?: { id: string; title: string }[]
   busy: boolean
   onDone: () => Promise<void>
 }) {
   const [content, setContent] = useState(draft.content)
   const [owner, setOwner] = useState(draft.owner_email ?? '')
   const [due, setDue] = useState(draft.due_date ?? '')
+  const [target, setTarget] = useState('')
   const [notice, setNotice] = useState('')
+  const needsAgenda = draft.agenda_id === ''
+  const blocked = needsAgenda && !target
 
   async function send(body: unknown) {
     setNotice('')
@@ -1940,14 +2037,32 @@ function DraftCard({
               </label>
             </>
           ) : null}
+          {needsAgenda ? (
+            <label>
+              넣을 안건
+              <select value={target} onChange={(event) => setTarget(event.target.value)}>
+                <option value="">선택</option>
+                {(agendas ?? []).map((agenda) => (
+                  <option key={agenda.id} value={agenda.id}>
+                    {agenda.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="meeting-actions">
-            <button type="button" className="action" disabled={busy} onClick={() => void send({ action: 'apply' })}>
+            <button
+              type="button"
+              className="action"
+              disabled={busy || blocked}
+              onClick={() => void send(needsAgenda ? { action: 'apply', agenda_id: target } : { action: 'apply' })}
+            >
               적용
             </button>
             <button
               type="button"
               className="action"
-              disabled={busy}
+              disabled={busy || blocked}
               onClick={() =>
                 void send({
                   action: 'apply',
@@ -1955,6 +2070,7 @@ function DraftCard({
                   content,
                   owner_email: owner,
                   due_date: due || null,
+                  ...(needsAgenda ? { agenda_id: target } : {}),
                 })
               }
             >

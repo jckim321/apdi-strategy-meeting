@@ -231,14 +231,43 @@ export async function draftFromSource(
     const result = await env.AI.run(DRAFT_MODEL, {
       messages: [{ role: 'user', content: prompt }],
       max_tokens: 1500,
+      response_format: { type: 'json_object' },
     })
-    if (isQuotaError(result)) return { ok: false as const, quota: true, drafts: [] as ParsedDraft[] }
-    const parsed = extractJson(readModelText(result))
-    if (!parsed) return { ok: false as const, quota: false, drafts: [] as ParsedDraft[] }
-    return { ok: true as const, quota: false, drafts: parseDraft(parsed) }
+    if (isQuotaError(result)) return { ok: false as const, quota: true, reason: '', drafts: [] as ParsedDraft[] }
+    const payload = draftPayload(result)
+    if (payload.value) {
+      if (isErrorPayload(payload.value)) {
+        console.log(JSON.stringify(payload.value))
+        return {
+          ok: false as const,
+          quota: false,
+          reason: errorMessage(payload.value).trim() || 'JSON을 읽지 못했습니다',
+          drafts: [] as ParsedDraft[],
+        }
+      }
+      return { ok: true as const, quota: false, reason: '', drafts: parseDraft(payload.value) }
+    }
+    const parsed = extractJson(payload.text)
+    if (!parsed) {
+      console.log(payload.text || JSON.stringify(result))
+      const message = errorMessage(result).trim()
+      return {
+        ok: false as const,
+        quota: false,
+        reason: payload.text ? 'JSON을 읽지 못했습니다' : message || '응답이 비어 있습니다',
+        drafts: [] as ParsedDraft[],
+      }
+    }
+    return { ok: true as const, quota: false, reason: '', drafts: parseDraft(parsed) }
   } catch (error) {
-    if (isQuotaError(error)) return { ok: false as const, quota: true, drafts: [] as ParsedDraft[] }
-    return { ok: false as const, quota: false, drafts: [] as ParsedDraft[] }
+    if (isQuotaError(error)) return { ok: false as const, quota: true, reason: '', drafts: [] as ParsedDraft[] }
+    console.log(error instanceof Error ? error.message : error)
+    return {
+      ok: false as const,
+      quota: false,
+      reason: errorMessage(error).trim() || '요청에 실패했습니다',
+      drafts: [] as ParsedDraft[],
+    }
   }
 }
 
@@ -286,27 +315,91 @@ function textValue(value: unknown) {
 }
 
 function extractJson(text: string) {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const source = (fenced ? fenced[1] : text).trim()
+  if (!source) return null
   try {
-    return JSON.parse(text.slice(start, end + 1)) as unknown
+    const direct = JSON.parse(source) as unknown
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct
   } catch {
-    return null
+    /* The model may wrap the object in prose. */
   }
+  let from = 0
+  while (from < source.length) {
+    const start = source.indexOf('{', from)
+    if (start < 0) return null
+    const end = balancedObjectEnd(source, start)
+    if (end > start) {
+      try {
+        const parsed = JSON.parse(source.slice(start, end)) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+      } catch {
+        /* Try the next brace. */
+      }
+    }
+    from = start + 1
+  }
+  return null
 }
 
-function readModelText(result: unknown) {
-  if (typeof result === 'string') return result
-  if (!result || typeof result !== 'object') return ''
-  const record = result as Record<string, unknown>
-  if (typeof record.response === 'string') return record.response
-  if (Array.isArray(record.response)) return record.response.map(partText).join('')
-  if (record.result && typeof record.result === 'object') {
-    const nested = record.result as Record<string, unknown>
-    if (typeof nested.response === 'string') return nested.response
+function balancedObjectEnd(text: string, start: number) {
+  let depth = 0
+  let inString = false
+  let escape = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (inString) {
+      if (escape) escape = false
+      else if (char === '\\') escape = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return index + 1
+    }
   }
-  return ''
+  return -1
+}
+
+function isErrorPayload(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  if ('summary' in record || 'decisions' in record || 'actions' in record || 'unresolved' in record) return false
+  return 'error' in record || 'errors' in record || 'message' in record
+}
+
+function draftPayload(result: unknown) {
+  if (typeof result === 'string') return { value: null as unknown, text: result }
+  if (!result || typeof result !== 'object') return { value: null as unknown, text: '' }
+  const record = result as Record<string, unknown>
+  const response = payloadOf(record.response)
+  if (response) return response
+  if (record.result && typeof record.result === 'object') {
+    const nested = payloadOf((record.result as Record<string, unknown>).response)
+    if (nested) return nested
+  }
+  const choices = record.choices
+  if (Array.isArray(choices) && choices[0] && typeof choices[0] === 'object') {
+    const message = (choices[0] as Record<string, unknown>).message
+    if (message && typeof message === 'object') {
+      const content = payloadOf((message as Record<string, unknown>).content)
+      if (content) return content
+    }
+  }
+  return { value: null as unknown, text: '' }
+}
+
+function payloadOf(value: unknown): { value: unknown; text: string } | null {
+  if (typeof value === 'string') return { value: null, text: value }
+  if (Array.isArray(value)) {
+    const text = value.map(partText).join('')
+    return text ? { value: null, text } : null
+  }
+  if (value && typeof value === 'object') return { value, text: '' }
+  return null
 }
 
 function partText(part: unknown) {

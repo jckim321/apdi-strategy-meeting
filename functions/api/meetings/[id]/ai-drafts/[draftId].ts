@@ -39,7 +39,6 @@ export const onRequestPost = async (context: {
     .first<DraftRow>()
   if (!draft) return json(null, 404)
   if (draft.state !== 'pending') return json(null, 400)
-  if (!(await agendaOf(context.env, meetingId, draft.agenda_id))) return json(null, 404)
 
   const record = await readRecord(context.request)
   const action = record ? trimmed(record, 'action') : ''
@@ -50,6 +49,8 @@ export const onRequestPost = async (context: {
     return json({ ok: true })
   }
   if (action !== 'apply') return json(null, 400)
+  const agendaId = draft.agenda_id || (record ? trimmed(record, 'agenda_id') : '')
+  if (!(await agendaOf(context.env, meetingId, agendaId))) return json(null, 404)
 
   const edit = record?.edit === true
   const content = edit ? trimmed(record ?? {}, 'content') : draft.content
@@ -74,24 +75,24 @@ export const onRequestPost = async (context: {
        ON CONFLICT(meeting_id, agenda_id) DO UPDATE SET
          summary = agenda_summaries.summary || char(10) || excluded.summary`,
     )
-      .bind(meetingId, draft.agenda_id, content)
+      .bind(meetingId, agendaId, content)
       .run()
   } else if (draft.kind === 'decision') {
     await context.env.DB.prepare(
       `INSERT INTO decisions (id, meeting_id, agenda_id, content) VALUES (?, ?, ?, ?)`,
     )
-      .bind(crypto.randomUUID(), meetingId, draft.agenda_id, content)
+      .bind(crypto.randomUUID(), meetingId, agendaId, content)
       .run()
   } else if (draft.kind === 'action') {
     await context.env.DB.prepare(
       `INSERT INTO action_items (id, meeting_id, agenda_id, task, owner_email, due_date)
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
-      .bind(crypto.randomUUID(), meetingId, draft.agenda_id, content, owner, due)
+      .bind(crypto.randomUUID(), meetingId, agendaId, content, owner, due)
       .run()
   } else if (draft.kind === 'unresolved') {
     await context.env.DB.prepare(`UPDATE agendas SET status = 'parked' WHERE id = ? AND meeting_id = ?`)
-      .bind(draft.agenda_id, meetingId)
+      .bind(agendaId, meetingId)
       .run()
   } else {
     return json(null, 400)
