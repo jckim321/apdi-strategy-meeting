@@ -594,7 +594,11 @@ function Meetings({ role }: { role: string }) {
             </button>
           ))}
         </div>
-        <p className="pending">준비 중</p>
+        {tab === '안건' ? (
+          <Agendas meetingId={detail.id} chair={chair} />
+        ) : (
+          <p className="pending">준비 중</p>
+        )}
       </div>
     )
   }
@@ -641,6 +645,328 @@ function MeetingRows({
         </button>
       ))}
     </div>
+  )
+}
+
+type AgendaItem = {
+  id: string
+  order_no: number
+  title: string
+  presenter_email: string | null
+  presenter_name: string | null
+  minutes: number
+  kind: string
+  description: string | null
+  status: string
+}
+
+const kindLabel: Record<string, string> = {
+  report: '보고',
+  discussion: '논의',
+  decision: '결정',
+}
+
+const agendaStatusLabel: Record<string, string> = {
+  pending: '대기',
+  done: '완료',
+  parked: '보류',
+}
+
+function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+  const [items, setItems] = useState<AgendaItem[]>([])
+  const [people, setPeople] = useState<ListedMember[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [title, setTitle] = useState('')
+  const [presenter, setPresenter] = useState('')
+  const [minutes, setMinutes] = useState('10')
+  const [kind, setKind] = useState('report')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' })
+    if (res.ok) setItems((await res.json()) as AgendaItem[])
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as AgendaItem[]) : []))
+      .then((rows) => {
+        if (!cancelled) setItems(rows)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+
+  async function loadPeople() {
+    if (people.length > 0) return
+    const res = await fetch('/api/members', { cache: 'no-store' })
+    if (!res.ok) return
+    const rows = (await res.json()) as ListedMember[]
+    setPeople(rows.filter((person) => person.status === 'active'))
+  }
+
+  function beginAdd() {
+    setEditingId(null)
+    setAdding(true)
+    setTitle('')
+    setPresenter('')
+    setMinutes('10')
+    setKind('report')
+    setDescription('')
+    void loadPeople()
+  }
+
+  function beginEdit(item: AgendaItem) {
+    setAdding(false)
+    setEditingId(item.id)
+    setTitle(item.title)
+    setPresenter(item.presenter_email ?? '')
+    setMinutes(String(item.minutes))
+    setKind(item.kind)
+    setDescription(item.description ?? '')
+    void loadPeople()
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const body = JSON.stringify({
+        title,
+        presenter_email: presenter,
+        minutes: Number(minutes),
+        kind,
+        description,
+      })
+      const res = editingId
+        ? await fetch(`/api/meetings/${meetingId}/agendas/${editingId}`, {
+            method: 'PUT',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+        : await fetch(`/api/meetings/${meetingId}/agendas`, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+      if (!res.ok) return
+      setAdding(false)
+      setEditingId(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function act(path: string, body?: unknown) {
+    const res = await fetch(path, {
+      method: body ? 'POST' : 'DELETE',
+      cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (res.ok) await load()
+  }
+
+  const totalMinutes = items.reduce((sum, item) => sum + item.minutes, 0)
+
+  return (
+    <div className="agendas">
+      {items.map((item, index) => (
+        <article className="agenda" key={item.id}>
+          {editingId === item.id ? (
+            <AgendaForm
+              people={people}
+              title={title}
+              presenter={presenter}
+              minutes={minutes}
+              kind={kind}
+              description={description}
+              busy={busy}
+              onTitle={setTitle}
+              onPresenter={setPresenter}
+              onMinutes={setMinutes}
+              onKind={setKind}
+              onDescription={setDescription}
+              onSubmit={(event) => void save(event)}
+              onCancel={() => setEditingId(null)}
+            />
+          ) : (
+            <>
+              <p>
+                {item.title} · {item.presenter_name} · {item.minutes}분 · {kindLabel[item.kind]} ·{' '}
+                {agendaStatusLabel[item.status]}
+              </p>
+              {chair ? (
+                <div className="meeting-actions">
+                  <button
+                    type="button"
+                    className="action secondary"
+                    disabled={index === 0}
+                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'up' })}
+                  >
+                    위
+                  </button>
+                  <button
+                    type="button"
+                    className="action secondary"
+                    disabled={index === items.length - 1}
+                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/move`, { direction: 'down' })}
+                  >
+                    아래
+                  </button>
+                  <button type="button" className="action secondary" onClick={() => beginEdit(item)}>
+                    수정
+                  </button>
+                  <button
+                    type="button"
+                    className="action secondary"
+                    onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}`)}
+                  >
+                    삭제
+                  </button>
+                  {(['pending', 'done', 'parked'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      className={item.status === status ? 'action' : 'action secondary'}
+                      onClick={() =>
+                        void act(`/api/meetings/${meetingId}/agendas/${item.id}/status`, { status })
+                      }
+                    >
+                      {agendaStatusLabel[status]}
+                    </button>
+                  ))}
+                  {item.status === 'parked' ? (
+                    <button
+                      type="button"
+                      className="action"
+                      onClick={() => void act(`/api/meetings/${meetingId}/agendas/${item.id}/carry`, {})}
+                    >
+                      다음 회의로 넘기기
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </article>
+      ))}
+      <p>배정 합계 {totalMinutes}분</p>
+      {chair && adding ? (
+        <AgendaForm
+          people={people}
+          title={title}
+          presenter={presenter}
+          minutes={minutes}
+          kind={kind}
+          description={description}
+          busy={busy}
+          onTitle={setTitle}
+          onPresenter={setPresenter}
+          onMinutes={setMinutes}
+          onKind={setKind}
+          onDescription={setDescription}
+          onSubmit={(event) => void save(event)}
+          onCancel={() => setAdding(false)}
+        />
+      ) : null}
+      {chair && !adding && !editingId ? (
+        <button type="button" className="action" onClick={beginAdd}>
+          안건 추가
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function AgendaForm({
+  people,
+  title,
+  presenter,
+  minutes,
+  kind,
+  description,
+  busy,
+  onTitle,
+  onPresenter,
+  onMinutes,
+  onKind,
+  onDescription,
+  onSubmit,
+  onCancel,
+}: {
+  people: ListedMember[]
+  title: string
+  presenter: string
+  minutes: string
+  kind: string
+  description: string
+  busy: boolean
+  onTitle: (value: string) => void
+  onPresenter: (value: string) => void
+  onMinutes: (value: string) => void
+  onKind: (value: string) => void
+  onDescription: (value: string) => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onCancel: () => void
+}) {
+  return (
+    <form className="meeting-form" onSubmit={onSubmit}>
+      <label>
+        제목
+        <input value={title} onChange={(event) => onTitle(event.target.value)} required />
+      </label>
+      <label>
+        발표자
+        <select value={presenter} onChange={(event) => onPresenter(event.target.value)} required>
+          <option value="">선택</option>
+          {people.map((person) => (
+            <option key={person.email} value={person.email}>
+              {person.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        배정 시간(분)
+        <input
+          type="number"
+          min="0"
+          step="1"
+          value={minutes}
+          onChange={(event) => onMinutes(event.target.value)}
+          required
+        />
+      </label>
+      <label>
+        구분
+        <select value={kind} onChange={(event) => onKind(event.target.value)}>
+          <option value="report">보고</option>
+          <option value="discussion">논의</option>
+          <option value="decision">결정</option>
+        </select>
+      </label>
+      <label>
+        설명
+        <textarea value={description} onChange={(event) => onDescription(event.target.value)} />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          저장
+        </button>
+        <button type="button" className="action secondary" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </form>
   )
 }
 

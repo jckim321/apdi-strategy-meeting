@@ -311,6 +311,33 @@ button {
   gap: 8px;
 }
 
+.agendas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agenda {
+  background: #fff;
+  border: 1px solid #d5dee2;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.agenda p {
+  margin: 0 0 8px;
+}
+
+.meeting-form select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid #d5dee2;
+  border-radius: 8px;
+  font: inherit;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;
