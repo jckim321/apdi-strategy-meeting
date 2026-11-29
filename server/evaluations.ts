@@ -25,7 +25,11 @@ export type AverageRow = {
   clarity: number | null
 }
 
+export const publishMinimum = 3
+
 const visibleWhere = `status = 'ended' AND (
+  SELECT COUNT(*) FROM evaluation_respondents WHERE meeting_id = meetings.id
+) >= ${publishMinimum} AND (
   eval_published = 1
   OR datetime(replace(starts_at, 'T', ' ')) <= datetime('now', '-72 hours')
 )`

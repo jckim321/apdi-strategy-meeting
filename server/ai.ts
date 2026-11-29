@@ -5,6 +5,33 @@ export const QUOTA_MESSAGE = '오늘 AI 사용 한도에 도달했습니다'
 const WHISPER = '@cf/openai/whisper-large-v3-turbo'
 const DRAFT_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
+const WHISPER_TERMS = [
+  'APDI',
+  'Sub_HQ',
+  '서브HQ',
+  'HQ',
+  '지역본부',
+  '협회본부',
+  '티어',
+  '1티어',
+  '2티어',
+  '3티어',
+  '4티어',
+  '5티어',
+  '다이브트래블',
+  '크레딧',
+  '연회비',
+  '프로멤버',
+  '강사',
+  '코스디렉터',
+  '인스트럭터 트레이너',
+  '프리다이빙',
+  '테크니컬',
+  'TEK',
+  '나이트록스',
+  'ISO',
+]
+
 type BucketObject = {
   arrayBuffer: () => Promise<ArrayBuffer>
   text: () => Promise<string>
@@ -193,6 +220,7 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
       audio: toBase64(bytes),
       language: 'ko',
       task: 'transcribe',
+      initial_prompt: WHISPER_TERMS.join(', '),
     })
     if (aiFailure(result)) return rememberFailure(env, row.meeting_id, recordingId, result)
     const text = readWhisperText(result).trim()

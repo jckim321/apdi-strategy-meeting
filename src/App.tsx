@@ -107,6 +107,8 @@ function HomeScreen() {
   const [evalPending, setEvalPending] = useState<EvalPending[]>([])
   const [evalLatest, setEvalLatest] = useState<EvalLatest | null>(null)
   const [evalFocus, setEvalFocus] = useState<string | null>(null)
+  const [createMeeting, setCreateMeeting] = useState(false)
+  const [meetingsReady, setMeetingsReady] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -165,6 +167,7 @@ function HomeScreen() {
         if (cancelled) return
         const next = nextScheduled(list)
         setNextMeeting(next && list ? { ...next, total: list.total } : null)
+        if (list) setMeetingsReady(true)
       })
       .catch(() => {})
     fetch('/api/evaluations', { cache: 'no-store' })
@@ -248,6 +251,22 @@ function HomeScreen() {
                       참석 {nextMeeting.yes_count}/{nextMeeting.total}
                     </p>
                   </div>
+                ) : meetingsReady ? (
+                  <div className="card-body">
+                    <p>예정된 회의가 없습니다</p>
+                    {role === 'chair' ? (
+                      <button
+                        type="button"
+                        className="action"
+                        onClick={() => {
+                          setCreateMeeting(true)
+                          setSection('회의')
+                        }}
+                      >
+                        새 회의 만들기
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </section>
               <section className="card">
@@ -287,6 +306,8 @@ function HomeScreen() {
             role={role}
             focusId={evalFocus}
             onFocusOpened={() => setEvalFocus(null)}
+            openCreate={createMeeting}
+            onCreateOpened={() => setCreateMeeting(false)}
           />
         ) : section === '위원 관리' ? (
           <ChairAdmin />
@@ -427,10 +448,14 @@ function Meetings({
   role,
   focusId,
   onFocusOpened,
+  openCreate,
+  onCreateOpened,
 }: {
   role: string
   focusId: string | null
   onFocusOpened: () => void
+  openCreate: boolean
+  onCreateOpened: () => void
 }) {
   const [list, setList] = useState<MeetingList | null>(null)
   const [detail, setDetail] = useState<MeetingDetail | null>(null)
@@ -443,6 +468,7 @@ function Meetings({
   const [description, setDescription] = useState('')
   const [tab, setTab] = useState<(typeof meetingTabs)[number]>('안건')
   const [busy, setBusy] = useState(false)
+  const createStarted = useRef(false)
   const chair = role === 'chair'
 
   async function loadList() {
@@ -461,6 +487,13 @@ function Meetings({
     void loadDetail(focusId)
     onFocusOpened()
   }, [focusId])
+
+  useEffect(() => {
+    if (!openCreate || !list || createStarted.current) return
+    createStarted.current = true
+    startCreate()
+    onCreateOpened()
+  }, [openCreate, list])
 
   useEffect(() => {
     let cancelled = false
@@ -634,7 +667,7 @@ function Meetings({
         <h2>
           제{detail.round}차 {detail.title}
         </h2>
-        <p>{dday(detail.starts_at)}</p>
+        {detail.status !== 'ended' ? <p>{dday(detail.starts_at)}</p> : null}
         <p>{detail.starts_at.replace('T', ' ')}</p>
         {detail.location ? <p>{detail.location}</p> : null}
         {detail.online_url ? (
@@ -850,7 +883,10 @@ function Evaluation({ meetingId, chair }: { meetingId: string; chair: boolean })
           </div>
         </form>
       ) : null}
-      {chair && !view.published ? (
+      {chair && !view.published && (view.count ?? 0) < 3 ? (
+        <p>응답 3명 이상부터 공개할 수 있습니다</p>
+      ) : null}
+      {chair && !view.published && (view.count ?? 0) >= 3 ? (
         <button type="button" className="action" disabled={busy} onClick={() => void publish()}>
           결과 공개
         </button>
@@ -892,9 +928,11 @@ function MeetingRows({
     <div className="people">
       {meetings.map((meeting) => (
         <button key={meeting.id} type="button" className="meeting-row" onClick={() => onOpen(meeting.id)}>
-          <span>
-            {dday(meeting.starts_at)}
-          </span>
+          {meeting.status !== 'ended' ? (
+            <span>
+              {dday(meeting.starts_at)}
+            </span>
+          ) : null}
           <span>
             제{meeting.round}차 {meeting.title}
           </span>
