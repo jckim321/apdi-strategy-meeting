@@ -20,6 +20,7 @@ type DecisionRow = {
   agenda_id: string
   content: string
   created_at: string
+  perspective: string | null
   round: number
   meeting_title: string
   agenda_title: string | null
@@ -42,7 +43,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
 
   const decisions = await context.env.DB.prepare(
     `SELECT decisions.id, decisions.meeting_id, decisions.agenda_id, decisions.content, decisions.created_at,
-            meetings.round, meetings.title AS meeting_title, agendas.title AS agenda_title
+            decisions.perspective, meetings.round, meetings.title AS meeting_title, agendas.title AS agenda_title
      FROM decisions
      JOIN meetings ON meetings.id = decisions.meeting_id
      LEFT JOIN agendas ON agendas.id = decisions.agenda_id
@@ -72,6 +73,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
       agenda_id: row.agenda_id,
       content: row.content,
       created_at: row.created_at,
+      perspective: row.perspective,
       round: Number(row.round),
       meeting_title: row.meeting_title,
       agenda_title: row.agenda_title,

@@ -61,6 +61,7 @@ export type ParsedDraft = {
   content: string
   ownerName: string
   due: string | null
+  perspective: string | null
 }
 
 const QUOTA_CODE = 3036
@@ -245,7 +246,8 @@ export async function draftFromSource(
   const prompt = [
     '당신은 한국어 회의록 서기입니다. 아래 안건의 받아쓰기와 공동 메모에 있는 내용만 사용하세요.',
     '설명 없이 JSON 객체만 출력하세요.',
-    '{"summary":["요점"],"decisions":["결정"],"actions":[{"task":"할 일","owner":"담당 이름","due":"YYYY-MM-DD"}],"unresolved":["미결"]}',
+    '{"summary":["요점"],"decisions":[{"content":"결정","perspective":"financial"}],"actions":[{"task":"할 일","owner":"담당 이름","due":"YYYY-MM-DD"}],"unresolved":["미결"]}',
+    'decisions의 perspective는 financial, customer, process, growth 중 하나입니다. 재무, 고객, 내부 프로세스, 학습·성장으로 판단하기 어려우면 빈 문자열로 두세요.',
     'summary는 3개에서 5개입니다. 근거가 없으면 빈 배열을 쓰세요.',
     '담당은 위원 이름과 같을 때만 넣고, 없으면 빈 문자열로 두세요. 기한을 모르면 빈 문자열로 두세요.',
     `안건: ${input.title}`,
@@ -311,10 +313,10 @@ function parseDraft(raw: unknown): ParsedDraft[] {
   const data = raw as Record<string, unknown>
   const drafts: ParsedDraft[] = []
   for (const line of lines(data.summary).slice(0, 5)) {
-    drafts.push({ kind: 'summary', content: line, ownerName: '', due: null })
+    drafts.push({ kind: 'summary', content: line, ownerName: '', due: null, perspective: null })
   }
-  for (const line of lines(data.decisions)) {
-    drafts.push({ kind: 'decision', content: line, ownerName: '', due: null })
+  for (const item of decisionItems(data.decisions)) {
+    drafts.push({ kind: 'decision', content: item.content, ownerName: '', due: null, perspective: item.perspective })
   }
   const actions = Array.isArray(data.actions) ? data.actions : []
   for (const item of actions) {
@@ -324,12 +326,38 @@ function parseDraft(raw: unknown): ParsedDraft[] {
     if (!task) continue
     const ownerName = textValue(row.owner) || textValue(row.owner_name) || textValue(row.name)
     const due = textValue(row.due) || textValue(row.due_date)
-    drafts.push({ kind: 'action', content: task, ownerName, due: due || null })
+    drafts.push({ kind: 'action', content: task, ownerName, due: due || null, perspective: null })
   }
   for (const line of lines(data.unresolved)) {
-    drafts.push({ kind: 'unresolved', content: line, ownerName: '', due: null })
+    drafts.push({ kind: 'unresolved', content: line, ownerName: '', due: null, perspective: null })
   }
   return drafts
+}
+
+function decisionItems(value: unknown) {
+  if (typeof value === 'string') {
+    return value
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((content) => ({ content, perspective: null as string | null }))
+  }
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (typeof item === 'string' && item.trim()) return [{ content: item.trim(), perspective: null as string | null }]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const row = item as Record<string, unknown>
+    const content = textValue(row.content) || textValue(row.decision) || textValue(row.text)
+    if (!content) return []
+    return [{ content, perspective: perspectiveKey(row.perspective) }]
+  })
+}
+
+function perspectiveKey(value: unknown) {
+  if (typeof value !== 'string') return null
+  const key = value.trim()
+  if (key === 'financial' || key === 'customer' || key === 'process' || key === 'growth') return key
+  return null
 }
 
 function lines(value: unknown) {

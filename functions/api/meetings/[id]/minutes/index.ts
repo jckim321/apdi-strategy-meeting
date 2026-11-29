@@ -92,7 +92,7 @@ export async function activeOwner(env: Env, email: string) {
 
 type AgendaRow = { id: string; order_no: number; title: string }
 type SummaryRow = { agenda_id: string; summary: string }
-type DecisionRow = { id: string; agenda_id: string; content: string; created_at: string }
+type DecisionRow = { id: string; agenda_id: string; content: string; created_at: string; perspective: string | null }
 type ActionRow = {
   id: string
   agenda_id: string
@@ -135,7 +135,7 @@ export const onRequestGet = async (context: {
     .bind(meetingId)
     .all<SummaryRow>()
   const decisions = await context.env.DB.prepare(
-    `SELECT id, agenda_id, content, created_at FROM decisions WHERE meeting_id = ? ORDER BY created_at, rowid`,
+    `SELECT id, agenda_id, content, created_at, perspective FROM decisions WHERE meeting_id = ? ORDER BY created_at, rowid`,
   )
     .bind(meetingId)
     .all<DecisionRow>()
@@ -186,6 +186,7 @@ export const onRequestGet = async (context: {
         id: row.id,
         content: row.content,
         created_at: row.created_at,
+        perspective: row.perspective,
       })),
       action_items: (actionOf.get(agenda.id) ?? []).map((row) => ({
         id: row.id,

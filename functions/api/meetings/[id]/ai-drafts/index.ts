@@ -14,6 +14,7 @@ type DraftRow = {
   owner_email: string | null
   owner_name: string | null
   due_date: string | null
+  perspective: string | null
   state: string
 }
 
@@ -30,7 +31,8 @@ export const onRequestGet = async (context: {
 
   const rows = await context.env.DB.prepare(
     `SELECT ai_drafts.id, ai_drafts.agenda_id, ai_drafts.kind, ai_drafts.content,
-            ai_drafts.owner_email, members.name AS owner_name, ai_drafts.due_date, ai_drafts.state
+            ai_drafts.owner_email, members.name AS owner_name, ai_drafts.due_date, ai_drafts.perspective,
+            ai_drafts.state
      FROM ai_drafts
      LEFT JOIN members ON members.email = ai_drafts.owner_email
      WHERE ai_drafts.meeting_id = ? AND ai_drafts.state = 'pending'
@@ -48,6 +50,7 @@ export const onRequestGet = async (context: {
       owner_email: row.owner_email,
       owner_name: row.owner_name,
       due_date: row.due_date,
+      perspective: row.perspective,
       state: row.state,
     })),
   })
@@ -154,8 +157,8 @@ export const onRequestPost = async (context: {
           for (const draft of batch.drafts) {
             const due = dueDate(draft.due)
             await context.env.DB.prepare(
-              `INSERT INTO ai_drafts (id, meeting_id, agenda_id, kind, content, owner_email, due_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO ai_drafts (id, meeting_id, agenda_id, kind, content, owner_email, due_date, perspective)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             )
               .bind(
                 crypto.randomUUID(),
@@ -165,6 +168,7 @@ export const onRequestPost = async (context: {
                 draft.content,
                 draft.kind === 'action' ? matchOwner(names, draft.ownerName) : null,
                 draft.kind === 'action' && due ? due : null,
+                draft.kind === 'decision' ? draft.perspective : null,
               )
               .run()
             created += 1

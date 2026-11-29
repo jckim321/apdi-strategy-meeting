@@ -1,4 +1,5 @@
 import { json, type Env } from '../../../../../../server/gate.ts'
+import { optionalPerspective } from '../../../../../../server/bsc.ts'
 import { agendaOf, chairOfMeeting, readRecord, routeParam, trimmed } from '../../minutes/index.ts'
 
 export const onRequestPost = async (context: {
@@ -16,12 +17,14 @@ export const onRequestPost = async (context: {
   const record = await readRecord(context.request)
   const content = record ? trimmed(record, 'content') : ''
   if (!content) return json(null, 400)
+  const perspective = optionalPerspective(record?.perspective)
+  if (perspective === undefined) return json(null, 400)
 
   const id = crypto.randomUUID()
   await context.env.DB.prepare(
-    `INSERT INTO decisions (id, meeting_id, agenda_id, content) VALUES (?, ?, ?, ?)`,
+    `INSERT INTO decisions (id, meeting_id, agenda_id, content, perspective) VALUES (?, ?, ?, ?, ?)`,
   )
-    .bind(id, meetingId, agendaId, content)
+    .bind(id, meetingId, agendaId, content, perspective)
     .run()
   return json({ id })
 }

@@ -1058,6 +1058,63 @@ li,
   margin-top: 8px;
 }
 
+.bsc-decision-link {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.perspective-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.perspective-chip {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+span.perspective-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-right: 8px;
+  padding: 2px 10px;
+  cursor: default;
+}
+
+.perspective-chip.is-on.tone-1 {
+  border-color: var(--bsc-1);
+  color: var(--bsc-1);
+}
+
+.perspective-chip.is-on.tone-2 {
+  border-color: var(--bsc-2);
+  color: var(--bsc-2);
+}
+
+.perspective-chip.is-on.tone-3 {
+  border-color: var(--bsc-3);
+  color: var(--bsc-3);
+}
+
+.perspective-chip.is-on.tone-4 {
+  border-color: var(--bsc-4);
+  color: var(--bsc-4);
+}
+
 button.execution {
   width: 100%;
   margin: 0;

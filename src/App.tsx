@@ -160,6 +160,30 @@ const perspectives = [
   { key: 'growth', name: '학습·성장', tone: 'tone-4' },
 ]
 
+function PerspectiveChips({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="perspective-chips" role="group" aria-label="관점">
+      {perspectives.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={value === item.key ? `perspective-chip is-on ${item.tone}` : `perspective-chip ${item.tone}`}
+          aria-pressed={value === item.key}
+          onClick={() => onChange(value === item.key ? '' : item.key)}
+        >
+          {item.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function PerspectiveMark({ value }: { value: string | null | undefined }) {
+  const item = perspectives.find((row) => row.key === value)
+  if (!item) return null
+  return <span className={`perspective-chip is-on ${item.tone}`}>{item.name}</span>
+}
+
 function formatGrouped(value: number) {
   if (!Number.isFinite(value)) return '—'
   const negative = value < 0
@@ -653,6 +677,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailTab, setDetailTab] = useState<(typeof meetingTabs)[number] | null>(null)
   const [focusAgenda, setFocusAgenda] = useState<string | null>(null)
+  const [execPerspective, setExecPerspective] = useState<string | null>(null)
   const [createMeeting, setCreateMeeting] = useState(false)
 
   useEffect(() => {
@@ -795,10 +820,18 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             {section === '위원' ? (
               <ChairAdmin />
             ) : section === '전략' ? (
-              <StrategyBoard chair={role === 'chair'} />
+              <StrategyBoard
+                chair={role === 'chair'}
+                onDecisions={(key) => {
+                  setExecPerspective(key)
+                  setSection('실행')
+                }}
+              />
             ) : section === '실행' ? (
               <ExecutionBoard
                 chair={role === 'chair'}
+                focusPerspective={execPerspective}
+                onFocusUsed={() => setExecPerspective(null)}
                 onOpen={(meetingId, agendaId) => {
                   setFocusAgenda(agendaId)
                   setDetailTab('안건')
@@ -2050,7 +2083,7 @@ function PdfViewer({
   )
 }
 
-type MinuteDecision = { id: string; content: string; created_at: string }
+type MinuteDecision = { id: string; content: string; created_at: string; perspective: string | null }
 type MinuteAction = {
   id: string
   task: string
@@ -2097,6 +2130,7 @@ type AiDraft = {
   owner_email: string | null
   owner_name: string | null
   due_date: string | null
+  perspective: string | null
   state: string
 }
 type TranscriptItem = {
@@ -2579,6 +2613,7 @@ function AgendaMinutes({
   }
   const [decisionEdit, setDecisionEdit] = useState<string | null>(null)
   const [decisionText, setDecisionText] = useState('')
+  const [decisionPerspective, setDecisionPerspective] = useState('')
   const [actionEdit, setActionEdit] = useState<string | null>(null)
   const [task, setTask] = useState('')
   const [owner, setOwner] = useState('')
@@ -2631,23 +2666,21 @@ function AgendaMinutes({
     }
   }
 
-  function beginDecision(id: string, content: string) {
+  function beginDecision(id: string, content: string, perspective?: string | null) {
     setDecisionEdit(id)
     setDecisionText(content)
+    setDecisionPerspective(perspective ?? '')
   }
 
   async function saveDecision(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     try {
+      const body = { content: decisionText, perspective: decisionPerspective || null }
       const ok =
         decisionEdit === 'new'
-          ? await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/decisions`, 'POST', {
-              content: decisionText,
-            })
-          : await send(`/api/meetings/${meetingId}/decisions/${decisionEdit}`, 'PUT', {
-              content: decisionText,
-            })
+          ? await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/decisions`, 'POST', body)
+          : await send(`/api/meetings/${meetingId}/decisions/${decisionEdit}`, 'PUT', body)
       if (ok) setDecisionEdit(null)
     } finally {
       setBusy(false)
@@ -2731,17 +2764,26 @@ function AgendaMinutes({
       <DecisionForm
         key={item.id}
         value={decisionText}
+        perspective={decisionPerspective}
         busy={busy}
         onChange={setDecisionText}
+        onPerspective={setDecisionPerspective}
         onSubmit={(event) => void saveDecision(event)}
         onCancel={() => setDecisionEdit(null)}
       />
     ) : (
       <div key={item.id}>
-        <p>{item.content}</p>
+        <p>
+          <PerspectiveMark value={item.perspective} />
+          {item.content}
+        </p>
         {chair ? (
           <div className="meeting-actions">
-            <button type="button" className="action secondary" onClick={() => beginDecision(item.id, item.content)}>
+            <button
+              type="button"
+              className="action secondary"
+              onClick={() => beginDecision(item.id, item.content, item.perspective)}
+            >
               수정
             </button>
             <button
@@ -2876,8 +2918,10 @@ function AgendaMinutes({
         {decisionEdit === 'new' ? (
           <DecisionForm
             value={decisionText}
+            perspective={decisionPerspective}
             busy={busy}
             onChange={setDecisionText}
+            onPerspective={setDecisionPerspective}
             onSubmit={(event) => void saveDecision(event)}
             onCancel={() => setDecisionEdit(null)}
           />
@@ -2923,8 +2967,10 @@ function AgendaMinutes({
       {chair && decisionEdit === 'new' ? (
         <DecisionForm
           value={decisionText}
+          perspective={decisionPerspective}
           busy={busy}
           onChange={setDecisionText}
+          onPerspective={setDecisionPerspective}
           onSubmit={(event) => void saveDecision(event)}
           onCancel={() => setDecisionEdit(null)}
         />
@@ -3030,6 +3076,7 @@ function DraftCard({
   const [content, setContent] = useState(draft.content)
   const [owner, setOwner] = useState(draft.owner_email ?? '')
   const [due, setDue] = useState(draft.due_date ?? '')
+  const [perspective, setPerspective] = useState(draft.perspective ?? '')
   const [target, setTarget] = useState('')
   const [notice, setNotice] = useState('')
   const needsAgenda = draft.agenda_id === ''
@@ -3061,6 +3108,7 @@ function DraftCard({
             value={content}
             onChange={(event) => setContent(event.target.value)}
           />
+          {draft.kind === 'decision' ? <PerspectiveChips value={perspective} onChange={setPerspective} /> : null}
           {draft.kind === 'action' ? (
             <div className="draft-extra">
               <label>
@@ -3095,7 +3143,13 @@ function DraftCard({
               type="button"
               className="action"
               disabled={busy || blocked}
-              onClick={() => void send(needsAgenda ? { action: 'apply', agenda_id: target } : { action: 'apply' })}
+              onClick={() =>
+                void send(
+                  needsAgenda
+                    ? { action: 'apply', agenda_id: target, ...(draft.kind === 'decision' ? { perspective: perspective || null } : {}) }
+                    : { action: 'apply', ...(draft.kind === 'decision' ? { perspective: perspective || null } : {}) },
+                )
+              }
             >
               적용
             </button>
@@ -3110,6 +3164,7 @@ function DraftCard({
                   content,
                   owner_email: owner,
                   due_date: due || null,
+                  ...(draft.kind === 'decision' ? { perspective: perspective || null } : {}),
                   ...(needsAgenda ? { agenda_id: target } : {}),
                 })
               }
@@ -3140,14 +3195,18 @@ function DraftCard({
 
 function DecisionForm({
   value,
+  perspective,
   busy,
   onChange,
+  onPerspective,
   onSubmit,
   onCancel,
 }: {
   value: string
+  perspective: string
   busy: boolean
   onChange: (value: string) => void
+  onPerspective: (value: string) => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onCancel: () => void
 }) {
@@ -3157,6 +3216,7 @@ function DecisionForm({
         내용
         <textarea value={value} onChange={(event) => onChange(event.target.value)} required />
       </label>
+      <PerspectiveChips value={perspective} onChange={onPerspective} />
       <div className="meeting-actions">
         <button type="submit" className="action" disabled={busy}>
           저장
@@ -4112,6 +4172,7 @@ type TrackDecision = {
   agenda_id: string
   content: string
   created_at: string
+  perspective: string | null
   round: number
   meeting_title: string
   agenda_title: string | null
@@ -4149,18 +4210,30 @@ function sourceText(round: number, agenda: string | null) {
 
 function ExecutionBoard({
   chair,
+  focusPerspective,
+  onFocusUsed,
   onOpen,
 }: {
   chair: boolean
+  focusPerspective: string | null
+  onFocusUsed: () => void
   onOpen: (meetingId: string, agendaId: string) => void
 }) {
   const [data, setData] = useState<TrackData | null>(null)
-  const [tab, setTab] = useState<'actions' | 'decisions'>('actions')
+  const [tab, setTab] = useState<'actions' | 'decisions'>(focusPerspective ? 'decisions' : 'actions')
   const [scope, setScope] = useState(chair ? 'all' : 'mine')
   const [status, setStatus] = useState('')
   const [owner, setOwner] = useState('')
   const [meeting, setMeeting] = useState('')
+  const [perspective, setPerspective] = useState(focusPerspective ?? '')
   const today = seoulDay()
+
+  useEffect(() => {
+    if (!focusPerspective) return
+    setTab('decisions')
+    setPerspective(focusPerspective)
+    onFocusUsed()
+  }, [focusPerspective])
 
   useEffect(() => {
     let cancelled = false
@@ -4206,6 +4279,7 @@ function ExecutionBoard({
   const meetings = [
     ...new Map(actions.map((item) => [item.meeting_id, `제${item.round}차 ${item.meeting_title}`])).entries(),
   ]
+  const shownDecisions = decisions.filter((item) => (perspective ? item.perspective === perspective : true))
   const rows = actions
     .filter((item) => (scope === 'mine' ? item.owner_email === email : true))
     .filter((item) => (status ? item.status === status : true))
@@ -4373,49 +4447,69 @@ function ExecutionBoard({
             </>
           )}
         </>
-      ) : decisions.length === 0 ? (
-        <p className="empty-note">아직 데이터가 없습니다</p>
       ) : (
         <>
-          <div className="exec-table-wrap">
-            <table className="exec-table">
-              <thead>
-                <tr>
-                  <th>내용</th>
-                  <th>회의</th>
-                  <th>안건</th>
-                  <th>날짜</th>
-                  <th>실행과제</th>
-                </tr>
-              </thead>
-              <tbody>
-                {decisions.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.content}</td>
-                    <td>
-                      제{item.round}차 {item.meeting_title}
-                    </td>
-                    <td>{item.agenda_title ?? '—'}</td>
-                    <td className="num">{item.created_at.slice(0, 10)}</td>
-                    <td>{linked(item.agenda_id)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="exec-filters">
+            <select aria-label="관점" value={perspective} onChange={(event) => setPerspective(event.target.value)}>
+              <option value="">관점</option>
+              {perspectives.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
           </div>
-          <ul className="exec-cards">
-            {decisions.map((item) => (
-              <li key={item.id} className="exec-card">
-                <p>{item.content}</p>
-                <p>
-                  제{item.round}차 {item.meeting_title}
-                </p>
-                <p>{item.agenda_title ?? '—'}</p>
-                <p className="num">{item.created_at.slice(0, 10)}</p>
-                <p>{linked(item.agenda_id)}</p>
-              </li>
-            ))}
-          </ul>
+          {shownDecisions.length === 0 ? (
+            <p className="empty-note">아직 데이터가 없습니다</p>
+          ) : (
+            <>
+              <div className="exec-table-wrap">
+                <table className="exec-table">
+                  <thead>
+                    <tr>
+                      <th>내용</th>
+                      <th>회의</th>
+                      <th>안건</th>
+                      <th>날짜</th>
+                      <th>실행과제</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownDecisions.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <PerspectiveMark value={item.perspective} />
+                          {item.content}
+                        </td>
+                        <td>
+                          제{item.round}차 {item.meeting_title}
+                        </td>
+                        <td>{item.agenda_title ?? '—'}</td>
+                        <td className="num">{item.created_at.slice(0, 10)}</td>
+                        <td>{linked(item.agenda_id)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <ul className="exec-cards">
+                {shownDecisions.map((item) => (
+                  <li key={item.id} className="exec-card">
+                    <p>
+                      <PerspectiveMark value={item.perspective} />
+                      {item.content}
+                    </p>
+                    <p>
+                      제{item.round}차 {item.meeting_title}
+                    </p>
+                    <p>{item.agenda_title ?? '—'}</p>
+                    <p className="num">{item.created_at.slice(0, 10)}</p>
+                    <p>{linked(item.agenda_id)}</p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
     </div>
@@ -4443,9 +4537,21 @@ type StrategyData = {
   metrics: StrategyMetric[]
 }
 
-function StrategyBoard({ chair }: { chair: boolean }) {
+function perspectiveCounts(links: TrackData | null, key: string) {
+  const picked = (links?.decisions ?? []).filter((item) => item.perspective === key)
+  const agendas = new Set(picked.map((item) => item.agenda_id))
+  const related = (links?.actions ?? []).filter((item) => agendas.has(item.agenda_id))
+  return {
+    decisions: picked.length,
+    done: related.filter((item) => item.status === 'done').length,
+    total: related.length,
+  }
+}
+
+function StrategyBoard({ chair, onDecisions }: { chair: boolean; onDecisions: (perspective: string) => void }) {
   const [year, setYear] = useState<number | null>(null)
   const [data, setData] = useState<StrategyData | null>(null)
+  const [links, setLinks] = useState<TrackData | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
@@ -4472,6 +4578,19 @@ function StrategyBoard({ chair }: { chair: boolean }) {
       cancelled = true
     }
   }, [year])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/execution', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as TrackData) : null))
+      .then((payload) => {
+        if (!cancelled && payload) setLinks(payload)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function reload() {
     const query = year == null ? '' : `?year=${year}`
@@ -4595,6 +4714,7 @@ function StrategyBoard({ chair }: { chair: boolean }) {
       <div className="bsc-grid">
         {perspectives.map((item) => {
           const rows = metrics.filter((metric) => metric.perspective === item.key)
+          const counts = perspectiveCounts(links, item.key)
           return (
             <section key={item.key} className={`bsc-card ${item.tone}`}>
               <h2>{item.name}</h2>
@@ -4735,6 +4855,10 @@ function StrategyBoard({ chair }: { chair: boolean }) {
                   지표 추가
                 </button>
               ) : null}
+              <button type="button" className="bsc-decision-link" onClick={() => onDecisions(item.key)}>
+                이 관점의 결정 {formatGrouped(counts.decisions)}건 · 연결 실행과제 완료 {formatGrouped(counts.done)}/
+                {formatGrouped(counts.total)}
+              </button>
             </section>
           )
         })}

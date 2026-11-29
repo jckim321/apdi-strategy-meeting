@@ -1,4 +1,5 @@
 import { json, type Env } from '../../../../../server/gate.ts'
+import { optionalPerspective } from '../../../../../server/bsc.ts'
 import {
   activeOwner,
   agendaOf,
@@ -17,6 +18,7 @@ type DraftRow = {
   content: string
   owner_email: string | null
   due_date: string | null
+  perspective: string | null
   state: string
 }
 
@@ -32,7 +34,7 @@ export const onRequestPost = async (context: {
   if (chair instanceof Response) return chair
 
   const draft = await context.env.DB.prepare(
-    `SELECT id, meeting_id, agenda_id, kind, content, owner_email, due_date, state
+    `SELECT id, meeting_id, agenda_id, kind, content, owner_email, due_date, perspective, state
      FROM ai_drafts WHERE id = ? AND meeting_id = ?`,
   )
     .bind(draftId, meetingId)
@@ -78,10 +80,12 @@ export const onRequestPost = async (context: {
       .bind(meetingId, agendaId, content)
       .run()
   } else if (draft.kind === 'decision') {
+    const chosen = record && 'perspective' in record ? optionalPerspective(record.perspective) : optionalPerspective(draft.perspective)
+    if (chosen === undefined) return json(null, 400)
     await context.env.DB.prepare(
-      `INSERT INTO decisions (id, meeting_id, agenda_id, content) VALUES (?, ?, ?, ?)`,
+      `INSERT INTO decisions (id, meeting_id, agenda_id, content, perspective) VALUES (?, ?, ?, ?, ?)`,
     )
-      .bind(crypto.randomUUID(), meetingId, agendaId, content)
+      .bind(crypto.randomUUID(), meetingId, agendaId, content, chosen)
       .run()
   } else if (draft.kind === 'action') {
     await context.env.DB.prepare(

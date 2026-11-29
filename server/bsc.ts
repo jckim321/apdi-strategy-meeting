@@ -37,6 +37,12 @@ export function isPerspective(value: string): value is Perspective {
   return (perspectiveOrder as readonly string[]).includes(value)
 }
 
+export function optionalPerspective(value: unknown) {
+  if (value == null || value === '') return null
+  if (typeof value !== 'string' || !isPerspective(value)) return undefined
+  return value
+}
+
 export async function decisionActual(env: Env) {
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS total,

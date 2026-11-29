@@ -1,4 +1,5 @@
 import { json, type Env } from '../../../../../server/gate.ts'
+import { optionalPerspective } from '../../../../../server/bsc.ts'
 import { chairOfMeeting, readRecord, routeParam, trimmed } from '../minutes/index.ts'
 
 async function existing(env: Env, meetingId: string, decisionId: string) {
@@ -22,9 +23,13 @@ export const onRequestPut = async (context: {
   const record = await readRecord(context.request)
   const content = record ? trimmed(record, 'content') : ''
   if (!content) return json(null, 400)
+  const perspective = optionalPerspective(record?.perspective)
+  if (perspective === undefined) return json(null, 400)
 
-  await context.env.DB.prepare(`UPDATE decisions SET content = ? WHERE id = ? AND meeting_id = ?`)
-    .bind(content, decisionId, meetingId)
+  await context.env.DB.prepare(
+    `UPDATE decisions SET content = ?, perspective = ? WHERE id = ? AND meeting_id = ?`,
+  )
+    .bind(content, perspective, decisionId, meetingId)
     .run()
   return json({ ok: true })
 }
