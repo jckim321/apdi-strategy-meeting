@@ -47,8 +47,13 @@ body,
   color: var(--text);
 }
 
+html,
 body {
-  font-family: var(--font-mono), var(--font-sans);
+  overflow-x: clip;
+}
+
+body {
+  font-family: var(--font-sans);
 }
 
 button {
@@ -67,9 +72,40 @@ a {
   color: var(--accent);
 }
 
+.app,
+.shell,
+.content,
+.command,
+.command-grid,
+.score-grid,
+.meeting-grid,
+.panel,
+.score-tile,
+.room-grid {
+  min-width: 0;
+}
+
+.command-grid > *,
+.score-grid > *,
+.meeting-grid > *,
+.room-grid > * {
+  min-width: 0;
+}
+
+p,
+h1,
+h2,
+h3,
+li,
+.meta,
+.meet-card {
+  overflow-wrap: break-word;
+}
+
 .app {
   display: flex;
   min-height: 100%;
+  max-width: 100%;
 }
 
 .nav {
@@ -145,8 +181,9 @@ a {
 }
 
 .theme-switch {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  flex: none;
   display: grid;
   place-items: center;
   padding: 0;
@@ -374,6 +411,74 @@ a {
   cursor: pointer;
 }
 
+.screen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.screen-head h1,
+.screen-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.35rem;
+}
+
+.screen-tools,
+.head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.head-tools .avatar {
+  display: none;
+}
+
+.action.small {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.meeting-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.meet-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 14px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.badge {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.badge.is-live {
+  color: #ff4d6a;
+  font-weight: 700;
+}
+
+[data-theme='light'] .badge.is-live {
+  color: color-mix(in srgb, #ff4d6a 75%, var(--text));
+}
+
 .meeting-form label,
 .meeting-form input,
 .meeting-form textarea {
@@ -527,6 +632,10 @@ a {
   margin-bottom: 18px;
 }
 
+.command-head > div:first-child {
+  min-width: 0;
+}
+
 .phone-tools {
   display: none;
 }
@@ -559,6 +668,20 @@ a {
 .kicker {
   color: var(--accent);
   font-size: 12px;
+}
+
+.kicker.en,
+.num,
+.countdown strong,
+.now,
+.queue-row b,
+.exec-counts b,
+.ring-wrap strong,
+.room-clock {
+  font-family: var(--font-mono), var(--font-sans);
+}
+
+.kicker.en {
   letter-spacing: 0.08em;
 }
 
@@ -798,6 +921,21 @@ a {
   width: 92px;
   height: 92px;
   margin: 8px 0;
+}
+
+.ring-wrap.is-empty {
+  width: 64px;
+  height: 64px;
+}
+
+.ring-wrap.is-empty .ring-track {
+  stroke: var(--muted);
+}
+
+.metric-missing {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .ring {
@@ -1174,6 +1312,12 @@ a {
   font-size: 1rem;
 }
 
+@media (max-width: 1100px) {
+  .meeting-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 768px) {
   .room {
     height: auto;
@@ -1299,26 +1443,28 @@ a {
   }
 
   .command-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+  }
+
+  .command-head > div:first-child {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 
   .command-head h1 {
     font-size: 1.4rem;
   }
 
-  .command-head .now {
-    grid-column: 1;
+  .head-tools {
+    margin-left: auto;
+    max-width: 100%;
   }
 
-  .phone-tools {
-    display: flex;
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    align-items: center;
-    gap: 8px;
+  .head-tools .avatar {
+    display: grid;
+    place-items: center;
   }
 
   .theme-switch,
@@ -1376,17 +1522,12 @@ a {
     min-width: 0;
   }
 
-  .score-tile .ring-wrap,
-  .score-tile .metric-slot {
-    display: none;
-  }
-
-  .score-tile {
-    padding: 12px;
-  }
-
   .score-grid {
     gap: 8px;
+  }
+
+  .meeting-grid {
+    grid-template-columns: 1fr;
   }
 
   button,
@@ -1401,6 +1542,11 @@ a {
   .command-head h1 {
     overflow-wrap: normal;
     word-break: keep-all;
+  }
+
+  .meet-card {
+    overflow-wrap: break-word;
+    word-break: break-word;
   }
 
   .content,

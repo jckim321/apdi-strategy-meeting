@@ -163,7 +163,7 @@ function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
   const length = 2 * Math.PI * radius
   const shown = rate == null ? null : Math.max(0, Math.min(100, rate))
   return (
-    <div className={tone ? `ring-wrap ${tone}` : 'ring-wrap'}>
+    <div className={tone && shown != null ? `ring-wrap ${tone}` : shown == null ? 'ring-wrap is-empty' : 'ring-wrap'}>
       <svg className="ring" viewBox="0 0 100 100" aria-hidden="true">
         <circle className="ring-track" cx="50" cy="50" r={radius} />
         {shown != null ? (
@@ -177,8 +177,21 @@ function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
           />
         ) : null}
       </svg>
-      {shown != null ? <strong>{shown}%</strong> : null}
+      {shown != null ? <strong>{shown}%</strong> : <strong>—</strong>}
     </div>
+  )
+}
+
+function ThemeSwitch({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: ThemeName) => void }) {
+  return (
+    <button
+      type="button"
+      className="theme-switch"
+      aria-label={theme === 'dark' ? '화이트로 전환' : '다크로 전환'}
+      onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
+    >
+      {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+    </button>
   )
 }
 
@@ -358,23 +371,16 @@ function CommandHome({
     <div className="command">
       <div className="command-head">
         <div>
-          <p className="kicker">
+          <p className="kicker en">
             APDI STRATEGY ROOM<span className="kicker-rest"> · COMMAND CENTER</span>
           </p>
           <h1>
             {greetingFor(now)}, {name}님
           </h1>
         </div>
-        <p className="now">{clockLabel(now)}</p>
-        <div className="phone-tools">
-          <button
-            type="button"
-            className="theme-switch"
-            aria-label={theme === 'dark' ? '화이트로 전환' : '다크로 전환'}
-            onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
-          >
-            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-          </button>
+        <div className="head-tools">
+          <p className="now">{clockLabel(now)}</p>
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
           {chair ? (
             <button type="button" className="avatar" aria-label="위원" onClick={() => onSection('위원')}>
               {name.slice(0, 2)}
@@ -385,7 +391,7 @@ function CommandHome({
       {home ? (
         <div className="command-grid">
           <section className="panel span-8">
-            <p className="kicker">NEXT SESSION</p>
+            <p className="kicker en">NEXT SESSION</p>
             {next && count ? (
               <>
                 <h2>
@@ -469,7 +475,7 @@ function CommandHome({
             )}
           </section>
           <section className="panel span-8">
-            <p className="kicker">BALANCED SCORECARD</p>
+            <p className="kicker en">BALANCED SCORECARD</p>
             <div className="panel-title">
               <h2>균형성과표 — 4대 관점</h2>
               <button type="button" className="text-link" onClick={() => onSection('전략')}>
@@ -480,9 +486,8 @@ function CommandHome({
               {perspectives.map((item) => (
                 <article key={item.name} className={`score-tile ${item.tone}`}>
                   <h3>{item.name}</h3>
-                  <Ring tone={item.tone} />
-                  <p className="metric-slot" />
-                  <p className="metric-slot" />
+                  <Ring />
+                  <p className="metric-missing">지표 미설정</p>
                 </article>
               ))}
             </div>
@@ -497,7 +502,7 @@ function CommandHome({
             </p>
           </section>
           <section className="panel span-4">
-            <p className="kicker">EXECUTION</p>
+            <p className="kicker en">EXECUTION</p>
             {home.execution || home.quality.length ? (
               <>
                 {home.execution && rate != null ? (
@@ -652,16 +657,6 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
         </div>
       </nav>
       <div className="shell">
-        <div className={section === '홈' ? 'topbar home-topbar' : 'topbar'}>
-          <button
-            type="button"
-            className="theme-switch"
-            aria-label={theme === 'dark' ? '화이트로 전환' : '다크로 전환'}
-            onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
-          >
-            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-          </button>
-        </div>
         <main className="content">
         {section === '홈' ? (
           <CommandHome
@@ -689,6 +684,8 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
         ) : section === '회의' ? (
           <Meetings
             role={role}
+            theme={theme}
+            onTheme={onTheme}
             focusId={evalFocus}
             onFocusOpened={() => setEvalFocus(null)}
             detailId={detailId}
@@ -700,10 +697,14 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             openCreate={createMeeting}
             onCreateOpened={() => setCreateMeeting(false)}
           />
-        ) : section === '위원' ? (
-          <ChairAdmin />
         ) : (
-          <p className="pending">준비 중</p>
+          <>
+            <div className="screen-head">
+              <h1>{section}</h1>
+              <ThemeSwitch theme={theme} onTheme={onTheme} />
+            </div>
+            {section === '위원' ? <ChairAdmin /> : <p className="pending">준비 중</p>}
+          </>
         )}
         </main>
       </div>
@@ -838,6 +839,8 @@ function ChairAdmin() {
 
 function Meetings({
   role,
+  theme,
+  onTheme,
   focusId,
   onFocusOpened,
   detailId,
@@ -847,6 +850,8 @@ function Meetings({
   onCreateOpened,
 }: {
   role: string
+  theme: ThemeName
+  onTheme: (theme: ThemeName) => void
   focusId: string | null
   onFocusOpened: () => void
   detailId: string | null
@@ -856,6 +861,7 @@ function Meetings({
   onCreateOpened: () => void
 }) {
   const [list, setList] = useState<MeetingList | null>(null)
+  const [agendaCounts, setAgendaCounts] = useState<Record<string, number>>({})
   const [detail, setDetail] = useState<MeetingDetail | null>(null)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
@@ -913,6 +919,24 @@ function Meetings({
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!list) return
+    let cancelled = false
+    const ids = [...list.upcoming, ...list.past].map((meeting) => meeting.id)
+    void Promise.all(
+      ids.map(async (id) => {
+        const res = await fetch(`/api/meetings/${id}/agendas`, { cache: 'no-store' })
+        const rows = res.ok ? ((await res.json()) as unknown[]) : []
+        return [id, Array.isArray(rows) ? rows.length : 0] as const
+      }),
+    ).then((pairs) => {
+      if (!cancelled) setAgendaCounts(Object.fromEntries(pairs))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [list])
 
   function startCreate() {
     const rounds = [...(list?.upcoming ?? []), ...(list?.past ?? [])].map((meeting) => meeting.round)
@@ -1010,7 +1034,10 @@ function Meetings({
   if (editing) {
     return (
       <form className="meeting-form" onSubmit={(event) => void save(event)}>
-        <h2>{detail ? '회의 수정' : '회의 만들기'}</h2>
+        <div className="screen-head">
+          <h2>{detail ? '회의 수정' : '회의 만들기'}</h2>
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
+        </div>
         <label>
           차수
           <input
@@ -1070,6 +1097,8 @@ function Meetings({
           <MeetingRoom
             detail={detail}
             chair={chair}
+            theme={theme}
+            onTheme={onTheme}
             face={face}
             onFace={setFace}
             rec={rec}
@@ -1086,16 +1115,24 @@ function Meetings({
 
   return (
     <div className="meeting">
-      {chair ? (
-        <button type="button" className="action" onClick={startCreate}>
-          회의 만들기
-        </button>
-      ) : null}
+      <div className="screen-head">
+        <h1>회의</h1>
+        <div className="screen-tools">
+          {chair ? (
+            <button type="button" className="action small" onClick={startCreate}>
+              + 새 회의
+            </button>
+          ) : null}
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
+        </div>
+      </div>
       <section>
         <h2>다가오는 회의</h2>
+        {list && list.upcoming.length === 0 ? <p className="pending">예정된 회의가 없습니다</p> : null}
         <MeetingRows
           meetings={list?.upcoming ?? []}
           total={list?.total ?? 0}
+          counts={agendaCounts}
           onOpen={(id) => {
             setFace('workspace')
             void loadDetail(id)
@@ -1107,6 +1144,7 @@ function Meetings({
         <MeetingRows
           meetings={list?.past ?? []}
           total={list?.total ?? 0}
+          counts={agendaCounts}
           onOpen={(id) => {
             setFace('workspace')
             void loadDetail(id)
@@ -1270,27 +1308,34 @@ function Evaluation({ meetingId, chair }: { meetingId: string; chair: boolean })
   )
 }
 
+function listMark(status: string) {
+  if (status === 'live') return 'LIVE'
+  if (status === 'ended') return '종료'
+  return '예정'
+}
+
 function MeetingRows({
   meetings,
   total,
+  counts,
   onOpen,
 }: {
   meetings: MeetingItem[]
   total: number
+  counts: Record<string, number>
   onOpen: (id: string) => void
 }) {
   return (
-    <div className="people">
+    <div className="meeting-grid">
       {meetings.map((meeting) => (
-        <button key={meeting.id} type="button" className="meeting-row" onClick={() => onOpen(meeting.id)}>
-          {meeting.status !== 'ended' ? (
-            <span>
-              {dday(meeting.starts_at)}
-            </span>
-          ) : null}
-          <span>
+        <button key={meeting.id} type="button" className="meet-card" onClick={() => onOpen(meeting.id)}>
+          <span className={meeting.status === 'live' ? 'badge is-live num' : 'badge'}>{listMark(meeting.status)}</span>
+          <strong>
             제{meeting.round}차 {meeting.title}
-          </span>
+          </strong>
+          <span className="num">{meetingWhen(meeting.starts_at)}</span>
+          {meeting.status === 'scheduled' ? <span className="num">{dday(meeting.starts_at)}</span> : null}
+          <span>안건 {counts[meeting.id] ?? '—'}</span>
           <span>
             참석 {meeting.yes_count}/{total}
           </span>
@@ -3535,6 +3580,8 @@ function Recording({
 function MeetingRoom({
   detail,
   chair,
+  theme,
+  onTheme,
   face,
   onFace,
   rec,
@@ -3546,6 +3593,8 @@ function MeetingRoom({
 }: {
   detail: MeetingDetail
   chair: boolean
+  theme: ThemeName
+  onTheme: (theme: ThemeName) => void
   face: 'workspace' | 'overview' | 'eval'
   onFace: (face: 'workspace' | 'overview' | 'eval') => void
   rec: RecordingView
@@ -3709,6 +3758,7 @@ function MeetingRoom({
             ) : null}
           </div>
         ) : null}
+        <ThemeSwitch theme={theme} onTheme={onTheme} />
       </header>
       <div className="room-faces">
         <button type="button" aria-current={face === 'workspace' ? 'page' : undefined} onClick={() => onFace('workspace')}>
