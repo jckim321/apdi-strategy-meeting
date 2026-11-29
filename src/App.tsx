@@ -32,6 +32,29 @@ type MeetingList = {
   past: MeetingItem[]
 }
 type MeetingDetail = MeetingItem & { total: number; mine: 'yes' | 'no' | null }
+type EvalPending = { id: string; round: number; title: string; submitted: boolean }
+type EvalLatest = { round: number; title: string; average: string }
+type EvalHome = { pending: EvalPending[]; latest: EvalLatest | null }
+type EvalAgenda = { id: string; title: string }
+type EvalVote = { agenda_id: string; title: string | null; votes: number }
+type EvalResults = {
+  prep: string
+  discussion: string
+  time_mgmt: string
+  clarity: string
+  overall: string
+  votes: EvalVote[]
+  wishes: string[]
+}
+type EvalView = {
+  ended: boolean
+  submitted?: boolean
+  published?: boolean
+  count?: number
+  total?: number
+  agendas?: EvalAgenda[]
+  results?: EvalResults | null
+}
 
 const meetingTabs = ['안건', '자료', '회의록', '평가'] as const
 const statusLabel: Record<string, string> = {
@@ -81,6 +104,9 @@ function HomeScreen() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [nextMeeting, setNextMeeting] = useState<(MeetingItem & { total: number }) | null>(null)
+  const [evalPending, setEvalPending] = useState<EvalPending[]>([])
+  const [evalLatest, setEvalLatest] = useState<EvalLatest | null>(null)
+  const [evalFocus, setEvalFocus] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -139,6 +165,14 @@ function HomeScreen() {
         if (cancelled) return
         const next = nextScheduled(list)
         setNextMeeting(next && list ? { ...next, total: list.total } : null)
+      })
+      .catch(() => {})
+    fetch('/api/evaluations', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as EvalHome) : null))
+      .then((data) => {
+        if (cancelled || !data) return
+        setEvalPending(data.pending)
+        setEvalLatest(data.latest)
       })
       .catch(() => {})
     return () => {
@@ -216,12 +250,44 @@ function HomeScreen() {
                   </div>
                 ) : null}
               </section>
-              <section className="card" />
+              <section className="card">
+                {evalLatest ? (
+                  <div className="card-body">
+                    <p>
+                      제{evalLatest.round}차 {evalLatest.title}
+                    </p>
+                    <p>{evalLatest.average} / 5</p>
+                  </div>
+                ) : null}
+              </section>
               <section className="card" />
             </div>
+            {evalPending.map((item) => (
+              <p key={item.id}>
+                제{item.round}차 {item.title}{' '}
+                {item.submitted ? (
+                  '제출 완료'
+                ) : (
+                  <button
+                    type="button"
+                    className="action"
+                    onClick={() => {
+                      setEvalFocus(item.id)
+                      setSection('회의')
+                    }}
+                  >
+                    회의 평가하기
+                  </button>
+                )}
+              </p>
+            ))}
           </>
         ) : section === '회의' ? (
-          <Meetings role={role} />
+          <Meetings
+            role={role}
+            focusId={evalFocus}
+            onFocusOpened={() => setEvalFocus(null)}
+          />
         ) : section === '위원 관리' ? (
           <ChairAdmin />
         ) : (
@@ -357,7 +423,15 @@ function ChairAdmin() {
   )
 }
 
-function Meetings({ role }: { role: string }) {
+function Meetings({
+  role,
+  focusId,
+  onFocusOpened,
+}: {
+  role: string
+  focusId: string | null
+  onFocusOpened: () => void
+}) {
   const [list, setList] = useState<MeetingList | null>(null)
   const [detail, setDetail] = useState<MeetingDetail | null>(null)
   const [editing, setEditing] = useState(false)
@@ -380,6 +454,13 @@ function Meetings({ role }: { role: string }) {
     const res = await fetch(`/api/meetings/${id}`, { cache: 'no-store' })
     if (res.ok) setDetail((await res.json()) as MeetingDetail)
   }
+
+  useEffect(() => {
+    if (!focusId) return
+    setTab('평가')
+    void loadDetail(focusId)
+    onFocusOpened()
+  }, [focusId])
 
   useEffect(() => {
     let cancelled = false
@@ -620,6 +701,8 @@ function Meetings({ role }: { role: string }) {
           <Slides meetingId={detail.id} chair={chair} />
         ) : tab === '회의록' ? (
           <Minutes meetingId={detail.id} chair={chair} />
+        ) : detail.status === 'ended' ? (
+          <Evaluation meetingId={detail.id} chair={chair} />
         ) : (
           <p className="pending">준비 중</p>
         )}
@@ -642,6 +725,156 @@ function Meetings({ role }: { role: string }) {
         <h2>지난 회의</h2>
         <MeetingRows meetings={list?.past ?? []} total={list?.total ?? 0} onOpen={(id) => void loadDetail(id)} />
       </section>
+    </div>
+  )
+}
+
+const scoreLabels: { key: 'prep' | 'discussion' | 'time_mgmt' | 'clarity'; label: string }[] = [
+  { key: 'prep', label: '준비' },
+  { key: 'discussion', label: '토론' },
+  { key: 'time_mgmt', label: '시간 운영' },
+  { key: 'clarity', label: '명확성' },
+]
+
+function Evaluation({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+  const [view, setView] = useState<EvalView | null>(null)
+  const [scores, setScores] = useState({ prep: '', discussion: '', time_mgmt: '', clarity: '' })
+  const [best, setBest] = useState('')
+  const [wish, setWish] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch(`/api/meetings/${meetingId}/evaluation`, { cache: 'no-store' })
+    if (res.ok) setView((await res.json()) as EvalView)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/evaluation`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as EvalView) : null))
+      .then((data) => {
+        if (!cancelled && data) setView(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/evaluation`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prep: Number(scores.prep),
+          discussion: Number(scores.discussion),
+          time_mgmt: Number(scores.time_mgmt),
+          clarity: Number(scores.clarity),
+          best_agenda_id: best,
+          wish,
+        }),
+      })
+      if (res.ok) await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function publish() {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/evaluation/publish`, {
+        method: 'POST',
+        cache: 'no-store',
+      })
+      if (res.ok) await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!view) return null
+  if (!view.ended) return <p className="pending">준비 중</p>
+  const results = view.results
+
+  return (
+    <div className="agendas">
+      {chair && view.count != null && view.total != null ? (
+        <p>
+          응답 {view.count}/{view.total}
+        </p>
+      ) : null}
+      {view.submitted ? <p>제출 완료</p> : null}
+      {!view.submitted ? (
+        <form className="meeting-form" onSubmit={(event) => void submit(event)}>
+          {scoreLabels.map((item) => (
+            <label key={item.key}>
+              {item.label}
+              <select
+                value={scores[item.key]}
+                onChange={(event) => setScores((current) => ({ ...current, [item.key]: event.target.value }))}
+                required
+              >
+                <option value="">선택</option>
+                {[1, 2, 3, 4, 5].map((score) => (
+                  <option key={score} value={score}>
+                    {score}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <label>
+            가장 가치 있었던 안건
+            <select value={best} onChange={(event) => setBest(event.target.value)} required={(view.agendas ?? []).length > 0}>
+              <option value="">선택</option>
+              {(view.agendas ?? []).map((agenda) => (
+                <option key={agenda.id} value={agenda.id}>
+                  {agenda.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            바라는 점
+            <textarea value={wish} onChange={(event) => setWish(event.target.value)} />
+          </label>
+          <div className="meeting-actions">
+            <button type="submit" className="action" disabled={busy}>
+              제출
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {chair && !view.published ? (
+        <button type="button" className="action" disabled={busy} onClick={() => void publish()}>
+          결과 공개
+        </button>
+      ) : null}
+      {results ? (
+        <div>
+          {scoreLabels.map((item) => (
+            <p key={item.key}>
+              {item.label} {results[item.key]}
+            </p>
+          ))}
+          <p>전체 평균 {results.overall} / 5</p>
+          <p className="minute-label">가장 가치 있었던 안건</p>
+          {results.votes.map((vote) => (
+            <p key={vote.agenda_id}>
+              {vote.title} {vote.votes}
+            </p>
+          ))}
+          <p className="minute-label">바라는 점</p>
+          {results.wishes.map((item, index) => (
+            <p key={`${index}-${item.slice(0, 12)}`}>{item}</p>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
