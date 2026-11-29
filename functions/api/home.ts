@@ -1,5 +1,5 @@
 import { activeMember, json, type Env } from '../../server/gate.ts'
-import { decisionActual, homeBsc, loadMetrics, seoulYear } from '../../server/bsc.ts'
+import { asNumber, decisionActual, homeBsc, loadMetrics, seoulYear } from '../../server/bsc.ts'
 import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
 
 type NextRow = {
@@ -70,12 +70,13 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     }
   }
 
+  const today = seoulDay()
   const actions = await context.env.DB.prepare(
     `SELECT COUNT(*) AS count FROM action_items
      WHERE owner_email = ? AND status != 'done'
-       AND due_date IS NOT NULL AND due_date <= date('now', '+7 days')`,
+       AND due_date IS NOT NULL AND due_date <= date(?, '+7 days')`,
   )
-    .bind(member.email)
+    .bind(member.email, today)
     .first<CountRow>()
 
   let pendingMembers = 0
@@ -112,9 +113,11 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done,
             SUM(CASE WHEN status IN ('todo', 'doing') THEN 1 ELSE 0 END) AS progress,
-            SUM(CASE WHEN status = 'delayed' THEN 1 ELSE 0 END) AS delayed
+            SUM(CASE WHEN status != 'done' AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS delayed
      FROM action_items`,
-  ).first<ExecutionRow>()
+  )
+    .bind(today)
+    .first<ExecutionRow>()
   const total = countOf(executionRow?.total)
   const execution =
     total > 0
@@ -138,6 +141,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   const bscYear = seoulYear()
   const bscRows = await loadMetrics(context.env, bscYear)
   const bsc = homeBsc(bscRows, await decisionActual(context.env))
+  const bscHasTarget = bscRows.some((row) => asNumber(row.target) != null)
 
   return json({
     next,
@@ -150,7 +154,17 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     execution,
     quality,
     bsc,
+    bsc_has_target: bscHasTarget,
   })
+}
+
+function seoulDay(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
 }
 
 function countOf(value: unknown) {

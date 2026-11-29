@@ -1058,6 +1058,119 @@ li,
   margin-top: 8px;
 }
 
+button.execution {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track {
+  min-width: 0;
+}
+
+.track .tabs {
+  margin-bottom: 16px;
+}
+
+.exec-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.exec-summary li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 64px;
+}
+
+.exec-summary span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.exec-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.exec-filters select,
+.exec-table select,
+.exec-card select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.exec-table-wrap {
+  overflow-x: auto;
+}
+
+.exec-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.exec-table th,
+.exec-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.exec-table th {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.exec-cards {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exec-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.exec-card p {
+  margin: 0 0 8px;
+}
+
+.source-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.is-late {
+  color: #ff4d6a;
+}
+
+[data-theme='light'] .is-late {
+  color: color-mix(in srgb, #ff4d6a 75%, var(--text));
+}
+
 .draft-input {
   display: block;
   width: 100%;
@@ -1710,6 +1823,16 @@ li,
 
   .bsc-grid {
     grid-template-columns: 1fr;
+  }
+
+  .exec-table-wrap {
+    display: none;
+  }
+
+  .exec-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
   .score-tile {

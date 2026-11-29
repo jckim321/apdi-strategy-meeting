@@ -52,6 +52,7 @@ type HomeData = {
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
   bsc?: { perspective: string; score: number | null; metrics: { name: string; rate: number | null }[] }[]
+  bsc_has_target?: boolean
 }
 type EvalAgenda = { id: string; title: string }
 type EvalVote = { agenda_id: string; title: string | null; votes: number }
@@ -159,6 +160,63 @@ const perspectives = [
   { key: 'growth', name: '학습·성장', tone: 'tone-4' },
 ]
 
+function formatGrouped(value: number) {
+  if (!Number.isFinite(value)) return '—'
+  const negative = value < 0
+  const [intRaw, frac] = String(Math.abs(value)).split('.')
+  const grouped = Number(intRaw).toLocaleString('ko-KR')
+  return `${negative ? '-' : ''}${grouped}${frac ? `.${frac}` : ''}`
+}
+
+function formatWon(value: number) {
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+  const eok = Math.floor(abs / 100000000)
+  const man = Math.floor((abs % 100000000) / 10000)
+  const rest = abs % 10000
+  const parts = [`${formatGrouped(eok)}억`]
+  if (man > 0) parts.push(`${formatGrouped(man)}만`)
+  if (rest > 0) parts.push(formatGrouped(rest))
+  return `${sign}${parts.join(' ')} 원`
+}
+
+function formatMeasure(value: number, unit: string) {
+  if (unit === '원' && Math.abs(value) >= 100000000 && Number.isInteger(value)) return formatWon(value)
+  return `${formatGrouped(value)}${unit}`
+}
+
+function amountText(value: number | null | undefined, unit: string) {
+  if (value == null) return `—${unit}`
+  return formatMeasure(value, unit)
+}
+
+function groupAmount(value: string) {
+  const cleaned = value.replace(/,/g, '').replace(/[^\d.-]/g, '')
+  const negative = cleaned.startsWith('-')
+  const body = (negative ? cleaned.slice(1) : cleaned).replace(/-/g, '')
+  const dot = body.indexOf('.')
+  const intRaw = dot >= 0 ? body.slice(0, dot) : body
+  const frac = dot >= 0 ? body.slice(dot + 1).replace(/\./g, '') : null
+  const grouped = intRaw ? Number(intRaw).toLocaleString('ko-KR') : ''
+  return `${negative ? '-' : ''}${grouped}${frac == null ? '' : `.${frac}`}`
+}
+
+function amountOrNull(value: string) {
+  const cleaned = value.replace(/,/g, '').trim()
+  if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') return null
+  const number = Number(cleaned)
+  return Number.isFinite(number) ? number : null
+}
+
+function seoulDay(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+}
+
 function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
   const radius = 36
   const length = 2 * Math.PI * radius
@@ -178,7 +236,7 @@ function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
           />
         ) : null}
       </svg>
-      {shown != null ? <strong>{shown}%</strong> : <strong>—</strong>}
+      {shown != null ? <strong>{formatGrouped(shown)}%</strong> : <strong>—</strong>}
     </div>
   )
 }
@@ -430,14 +488,14 @@ function CommandHome({
                     <li key={agenda.id}>
                       <i className={`mark-${index % 5}`} />
                       <span>{agenda.title}</span>
-                      <b>{agenda.minutes}분</b>
+                      <b>{formatGrouped(agenda.minutes)}분</b>
                     </li>
                   ))}
                 </ul>
                 <div className="session-foot">
                   <p className="meta">
-                    참석 {next.yes_count}/{next.total} · 발표 자료 {next.slide_count}/{next.agenda_count} · 공동 메모{' '}
-                    {next.note_count}
+                    참석 {formatGrouped(next.yes_count)}/{formatGrouped(next.total)} · 발표 자료 {formatGrouped(next.slide_count)}/{formatGrouped(next.agenda_count)} · 공동 메모{' '}
+                    {formatGrouped(next.note_count)}
                   </p>
                   <div className="command-actions">
                     <button type="button" className="action secondary" onClick={() => onOpen(next.id, '안건')}>
@@ -467,7 +525,7 @@ function CommandHome({
                 {tasks.map((row) => (
                   <button key={row.label} type="button" className="queue-row" onClick={row.go}>
                     <span>{row.label}</span>
-                    <b>{row.count}</b>
+                    <b>{formatGrouped(row.count)}</b>
                   </button>
                 ))}
               </div>
@@ -479,9 +537,11 @@ function CommandHome({
             <p className="kicker en">BALANCED SCORECARD</p>
             <div className="panel-title">
               <h2>균형성과표 — 4대 관점</h2>
-              <button type="button" className="text-link" onClick={() => onSection('전략')}>
-                전략 메뉴에서 지표를 설정하세요
-              </button>
+              {home.bsc_has_target ? null : (
+                <button type="button" className="text-link" onClick={() => onSection('전략')}>
+                  전략 메뉴에서 지표를 설정하세요
+                </button>
+              )}
             </div>
             <div className="score-grid">
               {perspectives.map((item) => {
@@ -494,14 +554,14 @@ function CommandHome({
                     {ready ? (
                       <>
                         <Ring tone={item.tone} rate={score} />
-                        <p className="score-plain num">{score}%</p>
+                        <p className="score-plain num">{formatGrouped(score)}%</p>
                         <span className="score-bar">
                           <i style={{ width: `${Math.min(100, score)}%` }} />
                         </span>
                         {group?.metrics.map((metric) => (
                           <p key={metric.name} className="metric-line">
                             <span>{metric.name}</span>
-                            <b>{metric.rate == null ? '—' : `${metric.rate}%`}</b>
+                            <b>{metric.rate == null ? '—' : `${formatGrouped(metric.rate)}%`}</b>
                           </p>
                         ))}
                       </>
@@ -532,23 +592,23 @@ function CommandHome({
             {home.execution || home.quality.length ? (
               <>
                 {home.execution && rate != null ? (
-                  <div className="execution">
+                  <button type="button" className="execution" onClick={() => onSection('실행')}>
                     <Ring rate={rate} />
                     <ul className="exec-counts">
                       <li>
                         <span>완료</span>
-                        <b>{home.execution.done}</b>
+                        <b>{formatGrouped(home.execution.done)}</b>
                       </li>
                       <li>
                         <span>진행</span>
-                        <b>{home.execution.progress}</b>
+                        <b>{formatGrouped(home.execution.progress)}</b>
                       </li>
                       <li>
                         <span>지연</span>
-                        <b>{home.execution.delayed}</b>
+                        <b>{formatGrouped(home.execution.delayed)}</b>
                       </li>
                     </ul>
-                  </div>
+                  </button>
                 ) : (
                   <p className="empty-note">아직 데이터가 없습니다</p>
                 )}
@@ -592,6 +652,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
   const [evalFocus, setEvalFocus] = useState<string | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailTab, setDetailTab] = useState<(typeof meetingTabs)[number] | null>(null)
+  const [focusAgenda, setFocusAgenda] = useState<string | null>(null)
   const [createMeeting, setCreateMeeting] = useState(false)
 
   useEffect(() => {
@@ -716,6 +777,8 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             onFocusOpened={() => setEvalFocus(null)}
             detailId={detailId}
             detailTab={detailTab}
+            focusAgenda={focusAgenda}
+            onFocusUsed={() => setFocusAgenda(null)}
             onDetailOpened={() => {
               setDetailId(null)
               setDetailTab(null)
@@ -733,6 +796,16 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               <ChairAdmin />
             ) : section === '전략' ? (
               <StrategyBoard chair={role === 'chair'} />
+            ) : section === '실행' ? (
+              <ExecutionBoard
+                chair={role === 'chair'}
+                onOpen={(meetingId, agendaId) => {
+                  setFocusAgenda(agendaId)
+                  setDetailTab('안건')
+                  setDetailId(meetingId)
+                  setSection('회의')
+                }}
+              />
             ) : (
               <p className="pending">준비 중</p>
             )}
@@ -877,6 +950,8 @@ function Meetings({
   onFocusOpened,
   detailId,
   detailTab,
+  focusAgenda,
+  onFocusUsed,
   onDetailOpened,
   openCreate,
   onCreateOpened,
@@ -888,6 +963,8 @@ function Meetings({
   onFocusOpened: () => void
   detailId: string | null
   detailTab: (typeof meetingTabs)[number] | null
+  focusAgenda: string | null
+  onFocusUsed: () => void
   onDetailOpened: () => void
   openCreate: boolean
   onCreateOpened: () => void
@@ -1134,11 +1211,16 @@ function Meetings({
             face={face}
             onFace={setFace}
             rec={rec}
-            onBack={() => setDetail(null)}
+            onBack={() => {
+              onFocusUsed()
+              setDetail(null)
+            }}
             onEdit={() => startEdit(detail)}
             onRemove={() => void removeMeeting()}
             onStatus={(status) => void changeStatus(status)}
             onRespond={(response) => void respond(response)}
+            focusAgenda={focusAgenda}
+            onFocusUsed={onFocusUsed}
           />
         )}
       </Recording>
@@ -1166,6 +1248,7 @@ function Meetings({
           total={list?.total ?? 0}
           counts={agendaCounts}
           onOpen={(id) => {
+            onFocusUsed()
             setFace('workspace')
             void loadDetail(id)
           }}
@@ -1178,6 +1261,7 @@ function Meetings({
           total={list?.total ?? 0}
           counts={agendaCounts}
           onOpen={(id) => {
+            onFocusUsed()
             setFace('workspace')
             void loadDetail(id)
           }}
@@ -3699,6 +3783,8 @@ function MeetingRoom({
   onRemove,
   onStatus,
   onRespond,
+  focusAgenda,
+  onFocusUsed,
 }: {
   detail: MeetingDetail
   chair: boolean
@@ -3712,6 +3798,8 @@ function MeetingRoom({
   onRemove: () => void
   onStatus: (status: string) => void
   onRespond: (response: 'yes' | 'no') => void
+  focusAgenda?: string | null
+  onFocusUsed?: () => void
 }) {
   const [more, setMore] = useState(false)
   const [picked, setPicked] = useState('')
@@ -3746,8 +3834,14 @@ function MeetingRoom({
 
   useEffect(() => {
     if (pickedTouched.current) return
+    if (focusAgenda && rail.some((item) => item.id === focusAgenda)) {
+      pickedTouched.current = true
+      setPicked(focusAgenda)
+      onFocusUsed?.()
+      return
+    }
     if (rec.currentId && rail.some((item) => item.id === rec.currentId)) setPicked(rec.currentId)
-  }, [rec.currentId, rail])
+  }, [rec.currentId, rail, focusAgenda])
 
   function choose(id: string) {
     pickedTouched.current = true
@@ -3997,6 +4091,337 @@ function MeetingRoom({
   )
 }
 
+type TrackAction = {
+  id: string
+  meeting_id: string
+  agenda_id: string
+  task: string
+  owner_email: string | null
+  owner_name: string | null
+  due_date: string | null
+  status: string
+  round: number
+  meeting_title: string
+  agenda_title: string | null
+  can_status: boolean
+}
+
+type TrackDecision = {
+  id: string
+  meeting_id: string
+  agenda_id: string
+  content: string
+  created_at: string
+  round: number
+  meeting_title: string
+  agenda_title: string | null
+}
+
+type TrackData = {
+  email: string
+  chair: boolean
+  actions: TrackAction[]
+  decisions: TrackDecision[]
+}
+
+const actionStatuses = ['todo', 'doing', 'done', 'delayed'] as const
+
+function daySpan(today: string, due: string) {
+  const start = Date.parse(`${today}T00:00:00Z`)
+  const end = Date.parse(`${due.slice(0, 10)}T00:00:00Z`)
+  return Math.round((end - start) / 86400000)
+}
+
+function isOverdue(item: TrackAction, today: string) {
+  return item.status !== 'done' && item.due_date != null && item.due_date.slice(0, 10) < today
+}
+
+function dueText(due: string | null, today: string) {
+  if (!due) return '—'
+  const days = daySpan(today, due)
+  if (days < 0) return `${formatGrouped(-days)}일 지남`
+  return `D-${formatGrouped(days)}`
+}
+
+function sourceText(round: number, agenda: string | null) {
+  return `제${round}차 회의 › ${agenda ?? '—'}`
+}
+
+function ExecutionBoard({
+  chair,
+  onOpen,
+}: {
+  chair: boolean
+  onOpen: (meetingId: string, agendaId: string) => void
+}) {
+  const [data, setData] = useState<TrackData | null>(null)
+  const [tab, setTab] = useState<'actions' | 'decisions'>('actions')
+  const [scope, setScope] = useState(chair ? 'all' : 'mine')
+  const [status, setStatus] = useState('')
+  const [owner, setOwner] = useState('')
+  const [meeting, setMeeting] = useState('')
+  const today = seoulDay()
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/execution', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as TrackData) : null))
+      .then((payload) => {
+        if (!cancelled && payload) setData(payload)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function changeStatus(item: TrackAction, next: string) {
+    const res = await fetch(`/api/meetings/${item.meeting_id}/action-items/${item.id}/status`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: next }),
+    })
+    if (!res.ok) return
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            actions: current.actions.map((row) => (row.id === item.id ? { ...row, status: next } : row)),
+          }
+        : current,
+    )
+  }
+
+  const actions = data?.actions ?? []
+  const decisions = data?.decisions ?? []
+  const email = data?.email ?? ''
+  const total = actions.length
+  const done = actions.filter((item) => item.status === 'done').length
+  const doing = actions.filter((item) => item.status === 'doing').length
+  const todo = actions.filter((item) => item.status === 'todo').length
+  const delayed = actions.filter((item) => isOverdue(item, today)).length
+  const rate = total > 0 ? Math.round((done / total) * 100) : null
+  const owners = [...new Map(actions.map((item) => [item.owner_email ?? '', item.owner_name ?? '—'])).entries()]
+  const meetings = [
+    ...new Map(actions.map((item) => [item.meeting_id, `제${item.round}차 ${item.meeting_title}`])).entries(),
+  ]
+  const rows = actions
+    .filter((item) => (scope === 'mine' ? item.owner_email === email : true))
+    .filter((item) => (status ? item.status === status : true))
+    .filter((item) => (owner ? (item.owner_email ?? '') === owner : true))
+    .filter((item) => (meeting ? item.meeting_id === meeting : true))
+    .sort((a, b) => {
+      const lateA = isOverdue(a, today) ? 0 : 1
+      const lateB = isOverdue(b, today) ? 0 : 1
+      if (lateA !== lateB) return lateA - lateB
+      const distance = (item: TrackAction) =>
+        item.due_date ? Math.abs(daySpan(today, item.due_date)) : Number.POSITIVE_INFINITY
+      return distance(a) - distance(b)
+    })
+
+  function statusControl(item: TrackAction) {
+    if (!item.can_status) return <span>{actionStatusLabel[item.status] ?? item.status}</span>
+    return (
+      <select aria-label="상태" value={item.status} onChange={(event) => void changeStatus(item, event.target.value)}>
+        {actionStatuses.map((value) => (
+          <option key={value} value={value}>
+            {actionStatusLabel[value]}
+          </option>
+        ))}
+      </select>
+    )
+  }
+
+  function linked(agendaId: string) {
+    const related = actions.filter((item) => item.agenda_id === agendaId)
+    const finished = related.filter((item) => item.status === 'done').length
+    return `완료 ${formatGrouped(finished)}/${formatGrouped(related.length)}`
+  }
+
+  return (
+    <div className="track">
+      <ul className="exec-summary">
+        <li>
+          <span>전체</span>
+          <b className="num">{formatGrouped(total)}</b>
+        </li>
+        <li>
+          <span>완료</span>
+          <b className="num">{formatGrouped(done)}</b>
+        </li>
+        <li>
+          <span>진행</span>
+          <b className="num">{formatGrouped(doing)}</b>
+        </li>
+        <li>
+          <span>할 일</span>
+          <b className="num">{formatGrouped(todo)}</b>
+        </li>
+        <li>
+          <span>지연</span>
+          <b className="num">{formatGrouped(delayed)}</b>
+        </li>
+        <li>
+          <span>실행률</span>
+          <b className="num">{rate == null ? '—' : `${formatGrouped(rate)}%`}</b>
+        </li>
+      </ul>
+      <div className="tabs">
+        <button type="button" aria-current={tab === 'actions' ? 'page' : undefined} onClick={() => setTab('actions')}>
+          실행과제
+        </button>
+        <button
+          type="button"
+          aria-current={tab === 'decisions' ? 'page' : undefined}
+          onClick={() => setTab('decisions')}
+        >
+          결정 사항
+        </button>
+      </div>
+      {tab === 'actions' ? (
+        <>
+          <div className="exec-filters">
+            <select aria-label="범위" value={scope} onChange={(event) => setScope(event.target.value)}>
+              <option value="mine">내 과제</option>
+              <option value="all">전체</option>
+            </select>
+            <select aria-label="상태" value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">상태</option>
+              {actionStatuses.map((value) => (
+                <option key={value} value={value}>
+                  {actionStatusLabel[value]}
+                </option>
+              ))}
+            </select>
+            <select aria-label="담당자" value={owner} onChange={(event) => setOwner(event.target.value)}>
+              <option value="">담당자</option>
+              {owners.map(([value, label]) => (
+                <option key={value || 'none'} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select aria-label="회의" value={meeting} onChange={(event) => setMeeting(event.target.value)}>
+              <option value="">회의</option>
+              {meetings.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {rows.length === 0 ? (
+            <p className="empty-note">아직 데이터가 없습니다</p>
+          ) : (
+            <>
+              <div className="exec-table-wrap">
+                <table className="exec-table">
+                  <thead>
+                    <tr>
+                      <th>할 일</th>
+                      <th>담당</th>
+                      <th>기한</th>
+                      <th>상태</th>
+                      <th>출처</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((item) => {
+                      const past = item.due_date != null && item.due_date.slice(0, 10) < today
+                      return (
+                        <tr key={item.id}>
+                          <td>{item.task}</td>
+                          <td>{item.owner_name ?? '—'}</td>
+                          <td className={past ? 'is-late' : undefined}>{dueText(item.due_date, today)}</td>
+                          <td>{statusControl(item)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="source-link"
+                              onClick={() => onOpen(item.meeting_id, item.agenda_id)}
+                            >
+                              {sourceText(item.round, item.agenda_title)}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <ul className="exec-cards">
+                {rows.map((item) => {
+                  const past = item.due_date != null && item.due_date.slice(0, 10) < today
+                  return (
+                    <li key={item.id} className="exec-card">
+                      <p>{item.task}</p>
+                      <p>{item.owner_name ?? '—'}</p>
+                      <p className={past ? 'is-late' : undefined}>{dueText(item.due_date, today)}</p>
+                      <p>{statusControl(item)}</p>
+                      <button
+                        type="button"
+                        className="source-link"
+                        onClick={() => onOpen(item.meeting_id, item.agenda_id)}
+                      >
+                        {sourceText(item.round, item.agenda_title)}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      ) : decisions.length === 0 ? (
+        <p className="empty-note">아직 데이터가 없습니다</p>
+      ) : (
+        <>
+          <div className="exec-table-wrap">
+            <table className="exec-table">
+              <thead>
+                <tr>
+                  <th>내용</th>
+                  <th>회의</th>
+                  <th>안건</th>
+                  <th>날짜</th>
+                  <th>실행과제</th>
+                </tr>
+              </thead>
+              <tbody>
+                {decisions.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.content}</td>
+                    <td>
+                      제{item.round}차 {item.meeting_title}
+                    </td>
+                    <td>{item.agenda_title ?? '—'}</td>
+                    <td className="num">{item.created_at.slice(0, 10)}</td>
+                    <td>{linked(item.agenda_id)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="exec-cards">
+            {decisions.map((item) => (
+              <li key={item.id} className="exec-card">
+                <p>{item.content}</p>
+                <p>
+                  제{item.round}차 {item.meeting_title}
+                </p>
+                <p>{item.agenda_title ?? '—'}</p>
+                <p className="num">{item.created_at.slice(0, 10)}</p>
+                <p>{linked(item.agenda_id)}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
 type StrategyMetric = {
   id: string
   perspective: string
@@ -4061,8 +4486,8 @@ function StrategyBoard({ chair }: { chair: boolean }) {
     setUnit(metric.unit)
     setWhy(metric.why ?? '')
     setShowAmount(String(metric.show_amount ?? 1))
-    setTarget(metric.target == null ? '' : String(metric.target))
-    setActual(metric.actual == null ? '' : String(metric.actual))
+    setTarget(metric.target == null ? '' : groupAmount(String(metric.target)))
+    setActual(metric.actual == null ? '' : groupAmount(String(metric.actual)))
   }
 
   function beginAdd(perspective: string) {
@@ -4090,8 +4515,8 @@ function StrategyBoard({ chair }: { chair: boolean }) {
           unit,
           why,
           show_amount: Number(showAmount),
-          target: target === '' ? null : Number(target),
-          actual: actual === '' ? null : Number(actual),
+          target: amountOrNull(target),
+          actual: amountOrNull(actual),
         }),
       })
       if (!res.ok) return
@@ -4118,8 +4543,8 @@ function StrategyBoard({ chair }: { chair: boolean }) {
           unit,
           why,
           show_amount: Number(showAmount),
-          target: target === '' ? null : Number(target),
-          actual: actual === '' ? null : Number(actual),
+          target: amountOrNull(target),
+          actual: amountOrNull(actual),
         }),
       })
       if (!res.ok) return
@@ -4185,7 +4610,7 @@ function StrategyBoard({ chair }: { chair: boolean }) {
                       onClick={() => setOpenId((current) => (current === metric.id ? null : metric.id))}
                     >
                       <span>{metric.name}</span>
-                      <b className="num">{metric.rate == null ? '—' : `${metric.rate}%`}</b>
+                      <b className="num">{metric.rate == null ? '—' : `${formatGrouped(metric.rate)}%`}</b>
                       <span className="metric-bar">
                         <i style={{ width: `${width}%` }} />
                       </span>
@@ -4193,9 +4618,7 @@ function StrategyBoard({ chair }: { chair: boolean }) {
                     {openId === metric.id ? <p className="bsc-why">{metric.why || '—'}</p> : null}
                     {'target' in metric ? (
                       <p className="bsc-amount">
-                        목표 {metric.target ?? '—'}
-                        {metric.unit} · 실적 {metric.actual ?? '—'}
-                        {metric.unit}
+                        목표 {amountText(metric.target, metric.unit)} · 실적 {amountText(metric.actual, metric.unit)}
                       </p>
                     ) : null}
                     {chair && editing === metric.id ? (
@@ -4221,12 +4644,12 @@ function StrategyBoard({ chair }: { chair: boolean }) {
                         </label>
                         <label>
                           목표
-                          <input value={target} onChange={(event) => setTarget(event.target.value)} inputMode="decimal" />
+                          <input value={target} onChange={(event) => setTarget(groupAmount(event.target.value))} inputMode="decimal" />
                         </label>
                         {auto ? null : (
                           <label>
                             실적
-                            <input value={actual} onChange={(event) => setActual(event.target.value)} inputMode="decimal" />
+                            <input value={actual} onChange={(event) => setActual(groupAmount(event.target.value))} inputMode="decimal" />
                           </label>
                         )}
                         <div className="meeting-actions">
@@ -4291,11 +4714,11 @@ function StrategyBoard({ chair }: { chair: boolean }) {
                   </label>
                   <label>
                     목표
-                    <input value={target} onChange={(event) => setTarget(event.target.value)} inputMode="decimal" />
+                    <input value={target} onChange={(event) => setTarget(groupAmount(event.target.value))} inputMode="decimal" />
                   </label>
                   <label>
                     실적
-                    <input value={actual} onChange={(event) => setActual(event.target.value)} inputMode="decimal" />
+                    <input value={actual} onChange={(event) => setActual(groupAmount(event.target.value))} inputMode="decimal" />
                   </label>
                   <div className="meeting-actions">
                     <button type="submit" className="action" disabled={busy}>
