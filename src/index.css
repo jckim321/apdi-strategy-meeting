@@ -380,6 +380,28 @@ button {
   font-weight: 650;
 }
 
+.mic-level {
+  height: 10px;
+  background: #d5dee2;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mic-level span {
+  display: block;
+  height: 100%;
+  background: #0b6e79;
+}
+
+.draft-action {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  padding: 16px 18px;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
 .transcript {
   white-space: pre-wrap;
 }

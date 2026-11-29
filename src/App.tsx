@@ -1321,11 +1321,13 @@ const draftKindLabel: Record<string, string> = {
   unresolved: '미결 사항',
 }
 const quotaMessage = '오늘 AI 사용 한도에 도달했습니다'
+const recorderChunks = new WeakMap<MediaRecorder, Blob[]>()
 
 function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null)
   const [drafts, setDrafts] = useState<AiDraft[]>([])
   const [transcripts, setTranscripts] = useState<TranscriptItem[]>([])
+  const [transcriptsReady, setTranscriptsReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [aiNotice, setAiNotice] = useState('')
 
@@ -1362,14 +1364,20 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
         void fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
           .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
           .then((data) => {
-            if (!cancelled && data) setTranscripts(data.items)
+            if (!cancelled && data) {
+              setTranscripts(data.items)
+              setTranscriptsReady(true)
+            }
           })
           .catch(() => {})
       }, 5000)
       void fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
         .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
         .then((data) => {
-          if (!cancelled && data) setTranscripts(data.items)
+          if (!cancelled && data) {
+            setTranscripts(data.items)
+            setTranscriptsReady(true)
+          }
         })
         .catch(() => {})
       return () => {
@@ -1397,6 +1405,24 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     }
   }
 
+  async function retryFailed() {
+    setAiNotice('')
+    for (const item of transcripts.filter((row) => row.retry)) {
+      const res = await fetch(`/api/meetings/${meetingId}/recordings/${item.recording_id}/transcribe`, {
+        method: 'POST',
+        cache: 'no-store',
+      })
+      if (res.status === 429) {
+        setAiNotice(quotaMessage)
+        return
+      }
+    }
+    const res = await fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { items: TranscriptItem[] }
+    setTranscripts(data.items)
+  }
+
   async function setStatus(status: 'draft' | 'confirmed') {
     setBusy(true)
     try {
@@ -1414,9 +1440,29 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
 
   if (!doc) return null
   const locked = doc.status === 'confirmed' && !chair
+  const doneCount = transcripts.filter((item) => item.text !== null).length
+  const failedCount = transcripts.filter((item) => item.retry).length
+  const hasTranscript = transcripts.some((item) => item.text?.trim())
 
   return (
     <div className="agendas">
+      {chair ? (
+        <div>
+          <p>
+            조각 {transcripts.length}개 중 {doneCount}개 완료, 실패 {failedCount}개
+          </p>
+          {failedCount > 0 ? (
+            <button type="button" className="action secondary" disabled={busy} onClick={() => void retryFailed()}>
+              다시 받아쓰기
+            </button>
+          ) : null}
+          <button type="button" className="action draft-action" disabled={busy} onClick={() => void makeDrafts()}>
+            AI 회의록 초안 만들기
+          </button>
+          {transcriptsReady && !hasTranscript ? <p>받아쓰기 내용이 없습니다</p> : null}
+          {aiNotice ? <p>{aiNotice}</p> : null}
+        </div>
+      ) : null}
       {doc.status === 'confirmed' ? <p>확정</p> : null}
       {chair ? (
         <div className="meeting-actions">
@@ -1428,12 +1474,8 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           >
             {doc.status === 'confirmed' ? '다시 열기' : '회의록 확정'}
           </button>
-          <button type="button" className="action" disabled={busy} onClick={() => void makeDrafts()}>
-            AI 회의록 초안 만들기
-          </button>
         </div>
       ) : null}
-      {aiNotice ? <p>{aiNotice}</p> : null}
       {chair && transcripts.some((item) => !item.agenda_id && item.text) ? (
         <TranscriptView
           texts={transcripts.filter((item) => !item.agenda_id && item.text).map((item) => item.text ?? '')}
@@ -2039,6 +2081,9 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   const [playing, setPlaying] = useState<string | null>(null)
   const [retryIds, setRetryIds] = useState<string[]>([])
   const [aiNotice, setAiNotice] = useState('')
+  const [level, setLevel] = useState(0)
+  const meterRef = useRef<number | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
   const audioUrlRef = useRef<string | null>(null)
   const phaseRef = useRef(phase)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -2182,6 +2227,11 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
       ? 'audio/webm;codecs=opus'
       : 'audio/webm'
     const recorder = new MediaRecorder(stream, { mimeType: mime })
+    const chunks: Blob[] = []
+    recorderChunks.set(recorder, chunks)
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data)
+    }
     recorder.start()
     recorderRef.current = recorder
     startedAtRef.current = new Date().toISOString()
@@ -2191,15 +2241,40 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   }
 
   function stopRecorder(recorder: MediaRecorder) {
+    const chunks = recorderChunks.get(recorder) ?? []
     return new Promise<Blob>((resolve) => {
-      const chunks: Blob[] = []
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data)
-      }
-      recorder.onstop = () => resolve(new Blob(chunks, { type: 'audio/webm' }))
-      if (recorder.state === 'inactive') resolve(new Blob(chunks, { type: 'audio/webm' }))
+      const finish = () => resolve(new Blob(chunks, { type: 'audio/webm' }))
+      recorder.onstop = finish
+      if (recorder.state === 'inactive') finish()
       else recorder.stop()
     })
+  }
+
+  function startMeter(stream: MediaStream) {
+    stopMeter()
+    const ctx = new AudioContext()
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 2048
+    ctx.createMediaStreamSource(stream).connect(analyser)
+    const samples = new Uint8Array(analyser.fftSize)
+    void ctx.resume()
+    audioCtxRef.current = ctx
+    meterRef.current = window.setInterval(() => {
+      analyser.getByteTimeDomainData(samples)
+      let peak = 0
+      for (let index = 0; index < samples.length; index += 1) {
+        peak = Math.max(peak, Math.abs(samples[index] - 128) / 128)
+      }
+      if (mountedRef.current) setLevel(Math.min(1, peak))
+    }, 120)
+  }
+
+  function stopMeter() {
+    if (meterRef.current !== null) window.clearInterval(meterRef.current)
+    meterRef.current = null
+    void audioCtxRef.current?.close()
+    audioCtxRef.current = null
+    setLevel(0)
   }
 
   async function upload(item: PendingSegment) {
@@ -2273,6 +2348,7 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
     phaseRef.current = 'idle'
     if (mountedRef.current) setPhase('idle')
     await cut(agendaId)
+    stopMeter()
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
     try {
@@ -2302,6 +2378,7 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
     }
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     streamRef.current = stream
+    startMeter(stream)
     beginRecorder(stream)
     phaseRef.current = 'recording'
     setPhase('recording')
@@ -2354,7 +2431,8 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   async function play(id: string) {
     const res = await fetch(`/api/meetings/${meetingId}/recordings/${id}`, { cache: 'no-store' })
     if (!res.ok) return
-    const url = URL.createObjectURL(await res.blob())
+    const raw = await res.blob()
+    const url = URL.createObjectURL(raw.type === 'audio/webm' ? raw : new Blob([raw], { type: 'audio/webm' }))
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
     audioUrlRef.current = url
     setAudioUrl(url)
@@ -2398,6 +2476,11 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
       {info?.recording ? <p className="recording-live">● 녹음 중</p> : null}
       {chair && live ? (
         <div className="agendas">
+          {phase !== 'idle' ? (
+            <div className="mic-level" aria-hidden="true">
+              <span style={{ width: `${Math.round(level * 100)}%` }} />
+            </div>
+          ) : null}
           <div className="meeting-actions">
             {phase !== 'recording' ? (
               <button type="button" className="action" onClick={() => void run(start)}>
