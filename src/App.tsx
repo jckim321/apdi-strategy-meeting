@@ -487,6 +487,8 @@ function CommandHome({
                 <article key={item.name} className={`score-tile ${item.tone}`}>
                   <h3>{item.name}</h3>
                   <Ring />
+                  <p className="score-plain num">—</p>
+                  <span className="score-bar" />
                   <p className="metric-missing">지표 미설정</p>
                 </article>
               ))}
@@ -1547,8 +1549,8 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           ) : (
             <>
               <p>
-                {item.title} · {item.presenter_name} · {item.minutes}분 · {kindLabel[item.kind]} ·{' '}
-                {agendaStatusLabel[item.status]}
+                {item.order_no} · {item.title} · {item.presenter_name ?? '—'} · {item.minutes}분 ·{' '}
+                {kindLabel[item.kind]} · {agendaStatusLabel[item.status]}
               </p>
               {chair ? (
                 <div className="meeting-actions">
@@ -1743,7 +1745,7 @@ type SlideList = {
   upload_agenda_ids: string[]
 }
 
-function Slides({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+export function Slides({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [slides, setSlides] = useState<SlideItem[]>([])
   const [open, setOpen] = useState<SlideItem | null>(null)
 
@@ -2028,11 +2030,13 @@ function Minutes({
   meetingId,
   chair,
   onPark,
+  scope = 'board',
   children,
 }: {
   meetingId: string
   chair: boolean
   onPark?: (agendaId: string) => void
+  scope?: 'board' | 'wrap'
   children?: (board: {
     wholeCount: number
     wholeDrafts: ReactNode
@@ -2281,6 +2285,57 @@ function Minutes({
             }
           },
         })}
+      </div>
+    )
+  }
+
+  if (scope === 'wrap') {
+    return (
+      <div className="wrap-up">
+        {chair ? (
+          <div>
+            <p>
+              조각 {transcripts.length}개 중 {doneCount}개 완료, 실패 {failedCount}개
+            </p>
+            {transcripts.map((item) => {
+              const failure = segmentFailure(item)
+              return failure ? (
+                <p key={item.recording_id}>
+                  {item.seq} · {failure}
+                </p>
+              ) : null
+            })}
+            {failedCount > 0 ? (
+              <button type="button" className="action secondary" disabled={busy} onClick={() => void retryFailed()}>
+                다시 받아쓰기
+              </button>
+            ) : null}
+            <button type="button" className="action draft-action" disabled={busy} onClick={() => void makeDrafts()}>
+              AI 회의록 초안 만들기
+            </button>
+            {transcriptsReady && !hasTranscript ? <p>받아쓰기 내용이 없습니다</p> : null}
+            {aiNotice ? <p>{aiNotice}</p> : null}
+            {draftNote ? <p>{draftNote}</p> : null}
+            {draftFails.map((fail, index) => (
+              <p key={`${fail.name}-${index}`}>
+                {fail.name ? `${fail.name}: ` : ''}AI 초안 생성 실패: {fail.reason}
+              </p>
+            ))}
+          </div>
+        ) : null}
+        {doc.status === 'confirmed' ? <p>확정</p> : null}
+        {chair ? (
+          <div className="meeting-actions">
+            <button
+              type="button"
+              className="action"
+              disabled={busy}
+              onClick={() => void setStatus(doc.status === 'confirmed' ? 'draft' : 'confirmed')}
+            >
+              {doc.status === 'confirmed' ? '다시 열기' : '회의록 확정'}
+            </button>
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -2730,6 +2785,7 @@ function AgendaMinutes({
         {decisionRows}
         <p className="minute-label">실행과제</p>
         {actionRows}
+        {noteBox}
       </div>
     )
   }
@@ -2864,13 +2920,18 @@ function DraftCard({
   }
 
   return (
-    <div>
+    <div className="draft-card">
       <p className="minute-label">{draftKindLabel[draft.kind] ?? draft.kind}</p>
       {chair ? (
         <>
-          <textarea value={content} onChange={(event) => setContent(event.target.value)} />
+          <textarea
+            className="draft-input"
+            rows={3}
+            value={content}
+            onChange={(event) => setContent(event.target.value)}
+          />
           {draft.kind === 'action' ? (
-            <>
+            <div className="draft-extra">
               <label>
                 담당
                 <select value={owner} onChange={(event) => setOwner(event.target.value)}>
@@ -2886,22 +2947,19 @@ function DraftCard({
                 기한
                 <input type="date" value={due} onChange={(event) => setDue(event.target.value)} />
               </label>
-            </>
+            </div>
           ) : null}
-          {needsAgenda ? (
-            <label>
-              넣을 안건
-              <select value={target} onChange={(event) => setTarget(event.target.value)}>
-                <option value="">선택</option>
+          <div className="meeting-actions">
+            {needsAgenda ? (
+              <select aria-label="넣을 안건" value={target} onChange={(event) => setTarget(event.target.value)}>
+                <option value="">넣을 안건 선택</option>
                 {(agendas ?? []).map((agenda) => (
                   <option key={agenda.id} value={agenda.id}>
                     {agenda.title}
                   </option>
                 ))}
               </select>
-            </label>
-          ) : null}
-          <div className="meeting-actions">
+            ) : null}
             <button
               type="button"
               className="action"
@@ -3543,8 +3601,11 @@ function Recording({
     ),
     segments:
       chair && info?.segments && (live || info.segments.length > 0) ? (
-        <div className="agendas">
-          <p>총 {clock(info.total_sec ?? 0)}</p>
+        <details className="rec-fold">
+          <summary>
+            녹음 파일 {info.segments.length}개 (총 {clock(info.total_sec ?? 0)})
+          </summary>
+          <div className="agendas">
           {aiNotice ? <p>{aiNotice}</p> : null}
           {info.segments.map((segment) => (
             <article className="agenda" key={segment.id}>
@@ -3572,7 +3633,8 @@ function Recording({
               {playing === segment.id && audioUrl ? <audio controls src={audioUrl} /> : null}
             </article>
           ))}
-        </div>
+          </div>
+        </details>
       ) : null,
   })
 }
@@ -3826,7 +3888,6 @@ function MeetingRoom({
                   </section>
                   <aside className="room-side">
                     {chair && detail.status === 'live' ? rec.controls : null}
-                    {picked ? piece?.notes : null}
                     {picked ? piece?.quick : null}
                   </aside>
                 </>
@@ -3839,19 +3900,13 @@ function MeetingRoom({
         <div className="room-stack">
           <section className="room-card">
             <h3>회의 정보</h3>
-            {detail.status !== 'ended' ? <p>{dday(detail.starts_at)}</p> : null}
-            <p>{detail.starts_at.replace('T', ' ')}</p>
-            {detail.location ? <p>{detail.location}</p> : null}
-            {detail.online_url ? (
-              <p>
-                <a href={detail.online_url}>{detail.online_url}</a>
-              </p>
-            ) : null}
-            {detail.description ? <p>{detail.description}</p> : null}
-            <p>{statusLabel[detail.status] ?? detail.status}</p>
+            <p>일시 {meetingWhen(detail.starts_at)}</p>
+            <p>장소 {detail.location || '—'}</p>
             <p>
-              참석 {detail.yes_count}/{detail.total}
+              온라인 링크{' '}
+              {detail.online_url ? <a href={detail.online_url}>{detail.online_url}</a> : '—'}
             </p>
+            <p>설명 {detail.description || '—'}</p>
             <div className="meeting-actions">
               <button
                 type="button"
@@ -3870,13 +3925,12 @@ function MeetingRoom({
             </div>
           </section>
           <section className="room-card">
+            <h3>안건 목록</h3>
             <Agendas meetingId={detail.id} chair={chair} />
           </section>
           <section className="room-card">
-            <Slides meetingId={detail.id} chair={chair} />
-          </section>
-          <section className="room-card">
-            <Minutes meetingId={detail.id} chair={chair} />
+            <h3>회의 정리</h3>
+            <Minutes meetingId={detail.id} chair={chair} scope="wrap" />
           </section>
           {rec.segments ? <section className="room-card">{rec.segments}</section> : null}
         </div>
