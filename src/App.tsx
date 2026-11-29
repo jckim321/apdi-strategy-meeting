@@ -599,6 +599,8 @@ function Meetings({ role }: { role: string }) {
           <Agendas meetingId={detail.id} chair={chair} />
         ) : tab === '자료' ? (
           <Slides meetingId={detail.id} chair={chair} />
+        ) : tab === '회의록' ? (
+          <Minutes meetingId={detail.id} chair={chair} />
         ) : (
           <p className="pending">준비 중</p>
         )}
@@ -1222,6 +1224,489 @@ function PdfViewer({
         <canvas ref={canvasRef} />
       </div>
     </div>
+  )
+}
+
+type MinuteDecision = { id: string; content: string; created_at: string }
+type MinuteAction = {
+  id: string
+  task: string
+  owner_email: string | null
+  owner_name: string | null
+  due_date: string | null
+  status: string
+  can_status: boolean
+}
+type MinuteNote = {
+  id: string
+  author_name: string | null
+  content: string
+  created_at: string
+  can_delete: boolean
+}
+type MinuteAgenda = {
+  id: string
+  order_no: number
+  title: string
+  summary: string | null
+  decisions: MinuteDecision[]
+  action_items: MinuteAction[]
+  notes: MinuteNote[]
+}
+type MinutesDoc = {
+  status: string
+  confirmed_at: string | null
+  agendas: MinuteAgenda[]
+}
+
+const actionStatusLabel: Record<string, string> = {
+  todo: '할 일',
+  doing: '진행 중',
+  done: '완료',
+  delayed: '지연',
+}
+
+function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+  const [doc, setDoc] = useState<MinutesDoc | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch(`/api/meetings/${meetingId}/minutes`, { cache: 'no-store' })
+    if (res.ok) setDoc((await res.json()) as MinutesDoc)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/minutes`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as MinutesDoc) : null))
+      .then((data) => {
+        if (!cancelled && data) setDoc(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+
+  async function setStatus(status: 'draft' | 'confirmed') {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/minutes/status`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      })
+      if (res.ok) await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!doc) return null
+  const locked = doc.status === 'confirmed' && !chair
+
+  return (
+    <div className="agendas">
+      {doc.status === 'confirmed' ? <p>확정</p> : null}
+      {chair ? (
+        <button
+          type="button"
+          className="action"
+          disabled={busy}
+          onClick={() => void setStatus(doc.status === 'confirmed' ? 'draft' : 'confirmed')}
+        >
+          {doc.status === 'confirmed' ? '다시 열기' : '회의록 확정'}
+        </button>
+      ) : null}
+      {doc.agendas.map((agenda) => (
+        <AgendaMinutes
+          key={agenda.id}
+          meetingId={meetingId}
+          agenda={agenda}
+          chair={chair}
+          locked={locked}
+          onChange={load}
+        />
+      ))}
+    </div>
+  )
+}
+
+function AgendaMinutes({
+  meetingId,
+  agenda,
+  chair,
+  locked,
+  onChange,
+}: {
+  meetingId: string
+  agenda: MinuteAgenda
+  chair: boolean
+  locked: boolean
+  onChange: () => Promise<void>
+}) {
+  const [summary, setSummary] = useState(agenda.summary ?? '')
+  const [decisionEdit, setDecisionEdit] = useState<string | null>(null)
+  const [decisionText, setDecisionText] = useState('')
+  const [actionEdit, setActionEdit] = useState<string | null>(null)
+  const [task, setTask] = useState('')
+  const [owner, setOwner] = useState('')
+  const [due, setDue] = useState('')
+  const [people, setPeople] = useState<ListedMember[]>([])
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function loadPeople() {
+    if (people.length > 0) return
+    const res = await fetch('/api/members', { cache: 'no-store' })
+    if (!res.ok) return
+    const rows = (await res.json()) as ListedMember[]
+    setPeople(rows.filter((person) => person.status === 'active'))
+  }
+
+  async function send(path: string, method: string, body?: unknown) {
+    const res = await fetch(path, {
+      method,
+      cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (res.ok) await onChange()
+    return res.ok
+  }
+
+  async function saveSummary(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/summary`, 'PUT', { summary })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function beginDecision(id: string, content: string) {
+    setDecisionEdit(id)
+    setDecisionText(content)
+  }
+
+  async function saveDecision(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const ok =
+        decisionEdit === 'new'
+          ? await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/decisions`, 'POST', {
+              content: decisionText,
+            })
+          : await send(`/api/meetings/${meetingId}/decisions/${decisionEdit}`, 'PUT', {
+              content: decisionText,
+            })
+      if (ok) setDecisionEdit(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function beginAction(item?: MinuteAction) {
+    setActionEdit(item?.id ?? 'new')
+    setTask(item?.task ?? '')
+    setOwner(item?.owner_email ?? '')
+    setDue(item?.due_date ?? '')
+    void loadPeople()
+  }
+
+  async function saveAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const body = { task, owner_email: owner, due_date: due || null }
+      const ok =
+        actionEdit === 'new'
+          ? await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/action-items`, 'POST', body)
+          : await send(`/api/meetings/${meetingId}/action-items/${actionEdit}`, 'PUT', body)
+      if (ok) setActionEdit(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const ok = await send(`/api/meetings/${meetingId}/agendas/${agenda.id}/notes`, 'POST', {
+        content: note,
+      })
+      if (ok) setNote('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <article className="agenda">
+      <p>{agenda.title}</p>
+      {chair ? (
+        <form className="meeting-form" onSubmit={(event) => void saveSummary(event)}>
+          <label>
+            요약
+            <textarea value={summary} onChange={(event) => setSummary(event.target.value)} />
+          </label>
+          <div className="meeting-actions">
+            <button type="submit" className="action" disabled={busy}>
+              저장
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="minute-label">요약</p>
+          {agenda.summary ? <p>{agenda.summary}</p> : null}
+        </>
+      )}
+      <p className="minute-label">결정 사항</p>
+      {agenda.decisions.map((item) =>
+        decisionEdit === item.id ? (
+          <DecisionForm
+            key={item.id}
+            value={decisionText}
+            busy={busy}
+            onChange={setDecisionText}
+            onSubmit={(event) => void saveDecision(event)}
+            onCancel={() => setDecisionEdit(null)}
+          />
+        ) : (
+          <div key={item.id}>
+            <p>{item.content}</p>
+            {chair ? (
+              <div className="meeting-actions">
+                <button
+                  type="button"
+                  className="action secondary"
+                  onClick={() => beginDecision(item.id, item.content)}
+                >
+                  수정
+                </button>
+                <button
+                  type="button"
+                  className="action secondary"
+                  onClick={() => void send(`/api/meetings/${meetingId}/decisions/${item.id}`, 'DELETE')}
+                >
+                  삭제
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ),
+      )}
+      {chair && decisionEdit === 'new' ? (
+        <DecisionForm
+          value={decisionText}
+          busy={busy}
+          onChange={setDecisionText}
+          onSubmit={(event) => void saveDecision(event)}
+          onCancel={() => setDecisionEdit(null)}
+        />
+      ) : null}
+      {chair && decisionEdit === null ? (
+        <button type="button" className="action" onClick={() => beginDecision('new', '')}>
+          결정 추가
+        </button>
+      ) : null}
+      <p className="minute-label">실행과제</p>
+      {agenda.action_items.map((item) =>
+        actionEdit === item.id ? (
+          <ActionForm
+            key={item.id}
+            people={people}
+            task={task}
+            owner={owner}
+            due={due}
+            busy={busy}
+            onTask={setTask}
+            onOwner={setOwner}
+            onDue={setDue}
+            onSubmit={(event) => void saveAction(event)}
+            onCancel={() => setActionEdit(null)}
+          />
+        ) : (
+          <div key={item.id}>
+            <p>
+              {item.task} · {item.owner_name}
+              {item.due_date ? ` · ${item.due_date}` : ''} · {actionStatusLabel[item.status] ?? item.status}
+            </p>
+            {item.can_status ? (
+              <div className="meeting-actions">
+                {(['todo', 'doing', 'done', 'delayed'] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    className={item.status === status ? 'action' : 'action secondary'}
+                    onClick={() =>
+                      void send(`/api/meetings/${meetingId}/action-items/${item.id}/status`, 'POST', { status })
+                    }
+                  >
+                    {actionStatusLabel[status]}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {chair ? (
+              <div className="meeting-actions">
+                <button type="button" className="action secondary" onClick={() => beginAction(item)}>
+                  수정
+                </button>
+                <button
+                  type="button"
+                  className="action secondary"
+                  onClick={() => void send(`/api/meetings/${meetingId}/action-items/${item.id}`, 'DELETE')}
+                >
+                  삭제
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ),
+      )}
+      {chair && actionEdit === 'new' ? (
+        <ActionForm
+          people={people}
+          task={task}
+          owner={owner}
+          due={due}
+          busy={busy}
+          onTask={setTask}
+          onOwner={setOwner}
+          onDue={setDue}
+          onSubmit={(event) => void saveAction(event)}
+          onCancel={() => setActionEdit(null)}
+        />
+      ) : null}
+      {chair && actionEdit === null ? (
+        <button type="button" className="action" onClick={() => beginAction()}>
+          실행과제 추가
+        </button>
+      ) : null}
+      <p className="minute-label">공동 메모</p>
+      {agenda.notes.map((item) => (
+        <div key={item.id}>
+          <p>
+            {item.author_name} · {item.content}
+          </p>
+          {item.can_delete ? (
+            <button
+              type="button"
+              className="action secondary"
+              onClick={() => void send(`/api/meetings/${meetingId}/notes/${item.id}`, 'DELETE')}
+            >
+              삭제
+            </button>
+          ) : null}
+        </div>
+      ))}
+      {!locked ? (
+        <form className="meeting-form" onSubmit={(event) => void addNote(event)}>
+          <label>
+            메모
+            <textarea value={note} onChange={(event) => setNote(event.target.value)} required />
+          </label>
+          <div className="meeting-actions">
+            <button type="submit" className="action" disabled={busy}>
+              작성
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </article>
+  )
+}
+
+function DecisionForm({
+  value,
+  busy,
+  onChange,
+  onSubmit,
+  onCancel,
+}: {
+  value: string
+  busy: boolean
+  onChange: (value: string) => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onCancel: () => void
+}) {
+  return (
+    <form className="meeting-form" onSubmit={onSubmit}>
+      <label>
+        내용
+        <textarea value={value} onChange={(event) => onChange(event.target.value)} required />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          저장
+        </button>
+        <button type="button" className="action secondary" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function ActionForm({
+  people,
+  task,
+  owner,
+  due,
+  busy,
+  onTask,
+  onOwner,
+  onDue,
+  onSubmit,
+  onCancel,
+}: {
+  people: ListedMember[]
+  task: string
+  owner: string
+  due: string
+  busy: boolean
+  onTask: (value: string) => void
+  onOwner: (value: string) => void
+  onDue: (value: string) => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onCancel: () => void
+}) {
+  return (
+    <form className="meeting-form" onSubmit={onSubmit}>
+      <label>
+        내용
+        <textarea value={task} onChange={(event) => onTask(event.target.value)} required />
+      </label>
+      <label>
+        담당
+        <select value={owner} onChange={(event) => onOwner(event.target.value)} required>
+          <option value="">선택</option>
+          {people.map((person) => (
+            <option key={person.email} value={person.email}>
+              {person.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        기한
+        <input type="date" value={due} onChange={(event) => onDue(event.target.value)} />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          저장
+        </button>
+        <button type="button" className="action secondary" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </form>
   )
 }
 

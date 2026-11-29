@@ -370,6 +370,10 @@ button {
   height: auto;
 }
 
+.minute-label {
+  font-weight: 650;
+}
+
 @media (max-width: 760px) {
   .app {
     flex-direction: column;
