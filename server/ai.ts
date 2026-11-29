@@ -7,10 +7,17 @@ const DRAFT_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
 type BucketObject = {
   arrayBuffer: () => Promise<ArrayBuffer>
+  text: () => Promise<string>
 }
 
 type Bucket = {
   get(key: string): Promise<BucketObject | null>
+  put(
+    key: string,
+    value: string,
+    options?: { httpMetadata?: { contentType?: string } },
+  ): Promise<unknown>
+  delete(key: string): Promise<void>
 }
 
 type Ai = {
@@ -29,16 +36,127 @@ export type ParsedDraft = {
   due: string | null
 }
 
+const QUOTA_CODE = 3036
+
 export function isQuotaError(error: unknown) {
-  const status =
-    error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : JSON.stringify(error ?? '')
-  return status === 429 || /quota|neurons|rate limit|daily limit/i.test(message)
+  if (errorCodes(error).includes(QUOTA_CODE)) {
+    const status = httpStatus(error)
+    return status === 0 || status === 429
+  }
+  return httpStatus(error) === 429 && /daily free allocation of 10,000 neurons|account limited/i.test(errorMessage(error))
+}
+
+function errorKey(meetingId: string, recordingId: string) {
+  return `audio/${meetingId}/errors/${recordingId}.json`
+}
+
+export async function readTranscriptError(env: AiEnv, meetingId: string, recordingId: string) {
+  try {
+    const object = await env.SLIDES.get(errorKey(meetingId, recordingId))
+    if (!object) return null
+    const body = JSON.parse(await object.text()) as { quota?: unknown; message?: unknown }
+    if (typeof body.message !== 'string' || !body.message.trim()) return null
+    return { quota: body.quota === true, message: body.message }
+  } catch {
+    return null
+  }
+}
+
+async function clearTranscriptError(env: AiEnv, meetingId: string, recordingId: string) {
+  try {
+    await env.SLIDES.delete(errorKey(meetingId, recordingId))
+  } catch {
+    return
+  }
+}
+
+async function rememberFailure(env: AiEnv, meetingId: string, recordingId: string, error: unknown) {
+  const quota = isQuotaError(error)
+  const message = storedMessage(error)
+  try {
+    await env.SLIDES.put(errorKey(meetingId, recordingId), JSON.stringify({ quota, message }), {
+      httpMetadata: { contentType: 'application/json' },
+    })
+  } catch {
+    return { ok: false as const, missing: false as const, quota, message }
+  }
+  return { ok: false as const, missing: false as const, quota, message }
+}
+
+function storedMessage(error: unknown) {
+  const message = errorMessage(error).trim()
+  if (message) return message
+  try {
+    return JSON.stringify(error)
+  } catch {
+    return String(error)
+  }
+}
+
+function aiFailure(result: unknown) {
+  if (!result || typeof result !== 'object') return false
+  if (readWhisperText(result).trim()) return false
+  if (isQuotaError(result)) return true
+  const record = result as Record<string, unknown>
+  return 'error' in record || 'errors' in record || errorCodes(result).some((code) => code >= 3000)
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  if (!error || typeof error !== 'object') return ''
+  const record = error as Record<string, unknown>
+  if (typeof record.message === 'string' && record.message) return record.message
+  if (typeof record.error === 'string' && record.error) return record.error
+  if (record.error && typeof record.error === 'object') {
+    const nested = errorMessage(record.error)
+    if (nested) return nested
+  }
+  if (Array.isArray(record.errors)) {
+    const lines = record.errors.map((item) => errorMessage(item)).filter(Boolean)
+    if (lines.length) return lines.join('\n')
+  }
+  return ''
+}
+
+function httpStatus(error: unknown) {
+  let found = 0
+  const visit = (value: unknown, depth: number) => {
+    if (found || depth > 4 || !value || typeof value !== 'object') return
+    const record = value as Record<string, unknown>
+    for (const key of ['status', 'statusCode', 'httpCode', 'http_code']) {
+      const parsed = Number(record[key])
+      if (Number.isInteger(parsed) && parsed >= 100) {
+        found = parsed
+        return
+      }
+    }
+    if (record.cause) visit(record.cause, depth + 1)
+    if (record.error && typeof record.error === 'object') visit(record.error, depth + 1)
+  }
+  visit(error, 0)
+  return found
+}
+
+function errorCodes(error: unknown) {
+  const found: number[] = []
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 4 || !value || typeof value !== 'object') return
+    const record = value as Record<string, unknown>
+    for (const key of ['code', 'internalCode', 'internal_code', 'error_code', 'errorCode']) {
+      const parsed = Number(record[key])
+      if (Number.isInteger(parsed)) found.push(parsed)
+    }
+    if (Array.isArray(record.errors)) {
+      for (const item of record.errors) visit(item, depth + 1)
+    }
+    if (record.error && typeof record.error === 'object') visit(record.error, depth + 1)
+    if (record.cause) visit(record.cause, depth + 1)
+  }
+  visit(error, 0)
+  const message = errorMessage(error)
+  if (/\b3036\b/.test(message)) found.push(QUOTA_CODE)
+  return found
 }
 
 export function scheduleTranscription(
@@ -55,11 +173,12 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
   )
     .bind(recordingId)
     .first<{ id: string; meeting_id: string; agenda_id: string | null; file_key: string }>()
-  if (!row) return { ok: false as const, missing: true, quota: false }
+  if (!row) return { ok: false as const, missing: true, quota: false, message: '' }
   const saved = await env.DB.prepare(`SELECT recording_id FROM transcripts WHERE recording_id = ?`)
     .bind(recordingId)
     .first<{ recording_id: string }>()
   if (saved) {
+    await clearTranscriptError(env, row.meeting_id, recordingId)
     const text = await env.DB.prepare(`SELECT text FROM transcripts WHERE recording_id = ?`)
       .bind(recordingId)
       .first<{ text: string }>()
@@ -67,7 +186,7 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
   }
 
   const object = await env.SLIDES.get(row.file_key)
-  if (!object) return { ok: false as const, missing: true, quota: false }
+  if (!object) return { ok: false as const, missing: true, quota: false, message: '' }
   try {
     const bytes = new Uint8Array(await object.arrayBuffer())
     const result = await env.AI.run(WHISPER, {
@@ -75,7 +194,7 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
       language: 'ko',
       task: 'transcribe',
     })
-    if (isQuotaError(result)) return { ok: false as const, missing: false, quota: true }
+    if (aiFailure(result)) return rememberFailure(env, row.meeting_id, recordingId, result)
     const text = readWhisperText(result).trim()
     await env.DB.prepare(
       `INSERT INTO transcripts (recording_id, meeting_id, agenda_id, text)
@@ -84,10 +203,10 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
     )
       .bind(recordingId, row.meeting_id, row.agenda_id, text)
       .run()
+    await clearTranscriptError(env, row.meeting_id, recordingId)
     return { ok: true as const, text }
   } catch (error) {
-    if (isQuotaError(error)) return { ok: false as const, missing: false, quota: true }
-    return { ok: false as const, missing: false, quota: false }
+    return rememberFailure(env, row.meeting_id, recordingId, error)
   }
 }
 

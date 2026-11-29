@@ -1312,6 +1312,8 @@ type TranscriptItem = {
   agenda_id: string | null
   text: string | null
   retry: boolean
+  error?: string | null
+  quota?: boolean
 }
 
 const draftKindLabel: Record<string, string> = {
@@ -1322,6 +1324,25 @@ const draftKindLabel: Record<string, string> = {
 }
 const quotaMessage = '오늘 AI 사용 한도에 도달했습니다'
 const recorderChunks = new WeakMap<MediaRecorder, Blob[]>()
+
+function segmentFailure(item: TranscriptItem) {
+  if (item.text !== null) return ''
+  if (item.quota) return quotaMessage
+  if (item.error) return `받아쓰기 실패: ${item.error}`
+  return ''
+}
+
+async function failureNotice(res: Response) {
+  if (res.status === 429) return quotaMessage
+  let message = ''
+  try {
+    const body = (await res.json()) as { message?: unknown }
+    if (typeof body.message === 'string') message = body.message
+  } catch {
+    message = ''
+  }
+  return `받아쓰기 실패: ${message}`
+}
 
 function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null)
@@ -1407,20 +1428,22 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
 
   async function retryFailed() {
     setAiNotice('')
+    let notice = ''
     for (const item of transcripts.filter((row) => row.retry)) {
       const res = await fetch(`/api/meetings/${meetingId}/recordings/${item.recording_id}/transcribe`, {
         method: 'POST',
         cache: 'no-store',
       })
-      if (res.status === 429) {
-        setAiNotice(quotaMessage)
-        return
-      }
+      if (res.ok) continue
+      notice = await failureNotice(res)
+      if (res.status === 429) break
     }
     const res = await fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
-    if (!res.ok) return
-    const data = (await res.json()) as { items: TranscriptItem[] }
-    setTranscripts(data.items)
+    if (res.ok) {
+      const data = (await res.json()) as { items: TranscriptItem[] }
+      setTranscripts(data.items)
+    }
+    if (notice) setAiNotice(notice)
   }
 
   async function setStatus(status: 'draft' | 'confirmed') {
@@ -1451,6 +1474,14 @@ function Minutes({ meetingId, chair }: { meetingId: string; chair: boolean }) {
           <p>
             조각 {transcripts.length}개 중 {doneCount}개 완료, 실패 {failedCount}개
           </p>
+          {transcripts.map((item) => {
+            const failure = segmentFailure(item)
+            return failure ? (
+              <p key={item.recording_id}>
+                {item.seq} · {failure}
+              </p>
+            ) : null
+          })}
           {failedCount > 0 ? (
             <button type="button" className="action secondary" disabled={busy} onClick={() => void retryFailed()}>
               다시 받아쓰기
@@ -2079,7 +2110,7 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
   const [openSec, setOpenSec] = useState(0)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
   const [playing, setPlaying] = useState<string | null>(null)
-  const [retryIds, setRetryIds] = useState<string[]>([])
+  const [transcripts, setTranscripts] = useState<TranscriptItem[]>([])
   const [aiNotice, setAiNotice] = useState('')
   const [level, setLevel] = useState(0)
   const meterRef = useRef<number | null>(null)
@@ -2133,7 +2164,7 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
           .then(async (res) => (res.ok ? ((await res.json()) as { items: TranscriptItem[] }) : null))
           .then((data) => {
             if (cancelled || !data) return
-            setRetryIds(data.items.filter((item) => item.retry).map((item) => item.recording_id))
+            setTranscripts(data.items)
           })
           .catch(() => {})
       }
@@ -2421,11 +2452,11 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
       method: 'POST',
       cache: 'no-store',
     })
-    if (res.status === 429) {
-      setAiNotice(quotaMessage)
-      return
-    }
-    if (res.ok) setRetryIds((ids) => ids.filter((id) => id !== recordingId))
+    if (!res.ok) setAiNotice(await failureNotice(res))
+    const next = await fetch(`/api/meetings/${meetingId}/transcripts`, { cache: 'no-store' })
+    if (!next.ok) return
+    const data = (await next.json()) as { items: TranscriptItem[] }
+    setTranscripts(data.items)
   }
 
   async function play(id: string) {
@@ -2527,12 +2558,17 @@ function Recording({ meetingId, chair, live }: { meetingId: string; chair: boole
                 <button type="button" className="action secondary" onClick={() => void download(segment)}>
                   내려받기
                 </button>
-                {retryIds.includes(segment.id) ? (
+                {transcripts.some((item) => item.recording_id === segment.id && item.retry) ? (
                   <button type="button" className="action secondary" onClick={() => void retryTranscript(segment.id)}>
                     다시 받아쓰기
                   </button>
                 ) : null}
               </div>
+              {transcripts.map((item) => {
+                if (item.recording_id !== segment.id) return null
+                const failure = segmentFailure(item)
+                return failure ? <p key={item.recording_id}>{failure}</p> : null
+              })}
               {playing === segment.id && audioUrl ? <audio controls src={audioUrl} /> : null}
             </article>
           ))}

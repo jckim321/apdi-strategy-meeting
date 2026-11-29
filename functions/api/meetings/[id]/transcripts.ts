@@ -1,5 +1,6 @@
 import { json } from '../../../../server/gate.ts'
-import { chairOfMeeting, routeParam, type Env } from './minutes/index.ts'
+import { readTranscriptError, type AiEnv } from '../../../../server/ai.ts'
+import { chairOfMeeting, routeParam } from './minutes/index.ts'
 
 type TranscriptRow = {
   recording_id: string
@@ -12,7 +13,7 @@ type TranscriptRow = {
 
 export const onRequestGet = async (context: {
   request: Request
-  env: Env
+  env: AiEnv
   params: { id?: string | string[] }
 }): Promise<Response> => {
   const meetingId = routeParam(context.params, 'id')
@@ -37,14 +38,20 @@ export const onRequestGet = async (context: {
     .bind(meetingId)
     .all<TranscriptRow>()
 
-  return json({
-    items: (rows.results ?? []).map((row) => ({
-      recording_id: row.recording_id,
-      seq: row.seq,
-      agenda_id: row.agenda_id,
-      agenda_title: row.agenda_title,
-      text: row.text,
-      retry: row.retry === 1,
-    })),
-  })
+  const items = await Promise.all(
+    (rows.results ?? []).map(async (row) => {
+      const failure = row.text === null ? await readTranscriptError(context.env, meetingId, row.recording_id) : null
+      return {
+        recording_id: row.recording_id,
+        seq: row.seq,
+        agenda_id: row.agenda_id,
+        agenda_title: row.agenda_title,
+        text: row.text,
+        retry: row.retry === 1 || Boolean(failure),
+        error: failure?.message ?? null,
+        quota: failure?.quota ?? false,
+      }
+    }),
+  )
+  return json({ items })
 }

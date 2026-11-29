@@ -24,5 +24,5 @@ export const onRequestPost = async (context: {
   if (result.ok) return json({ text: result.text })
   if (result.quota) return json({ message: QUOTA_MESSAGE }, 429)
   if (result.missing) return json(null, 404)
-  return json(null, 400)
+  return json({ message: result.message }, 400)
 }
