@@ -143,13 +143,14 @@ export const onRequestPost = async (context: {
           send({ type: 'progress', total: jobs.length, done: index + 1 })
         }
         let created = 0
-        for (const batch of batches) {
+        if (batches.length > 0) {
           await context.env.DB.prepare(
-            `UPDATE ai_drafts SET state = 'discarded'
-             WHERE meeting_id = ? AND agenda_id = ? AND state = 'pending'`,
+            `DELETE FROM ai_drafts WHERE meeting_id = ? AND state = 'pending'`,
           )
-            .bind(meetingId, batch.agendaId)
+            .bind(meetingId)
             .run()
+        }
+        for (const batch of batches) {
           for (const draft of batch.drafts) {
             const due = dueDate(draft.due)
             await context.env.DB.prepare(

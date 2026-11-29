@@ -2134,6 +2134,12 @@ function Minutes({
   }, [needsMeetingPeople])
 
   async function makeDrafts() {
+    if (
+      drafts.length > 0 &&
+      !window.confirm(`처리하지 않은 기존 초안 ${drafts.length}건이 새 초안으로 바뀝니다`)
+    ) {
+      return
+    }
     setBusy(true)
     setDraftNote('')
     setDraftFails([])
@@ -3886,10 +3892,12 @@ function MeetingRoom({
                       {pane === 'drafts' ? (picked ? piece?.drafts : board.wholeDrafts) : null}
                     </div>
                   </section>
-                  <aside className="room-side">
-                    {chair && detail.status === 'live' ? rec.controls : null}
-                    {picked ? piece?.quick : null}
-                  </aside>
+                  {chair && (detail.status === 'live' || (picked && piece?.quick)) ? (
+                    <aside className="room-side">
+                      {detail.status === 'live' ? rec.controls : null}
+                      {picked ? piece?.quick : null}
+                    </aside>
+                  ) : null}
                 </>
               )
             }}
