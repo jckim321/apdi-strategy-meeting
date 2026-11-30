@@ -2024,6 +2024,7 @@ function Meetings({
 
   async function removeMeeting() {
     if (!detail) return
+    if (!window.confirm('안건·자료·녹음·회의록·결정·실행과제·투표·평가가 모두 삭제되며 되돌릴 수 없습니다')) return
     const res = await fetch(`/api/meetings/${detail.id}`, { method: 'DELETE', cache: 'no-store' })
     if (!res.ok) return
     setDetail(null)

@@ -87,17 +87,75 @@ export const onRequestPut = async (context: {
   return json({ ok: true })
 }
 
+type ObjectList = {
+  objects: { key: string }[]
+  truncated?: boolean
+  cursor?: string
+}
+
+type SlideBucket = {
+  list(options: { prefix: string; cursor?: string }): Promise<ObjectList>
+  delete(key: string): Promise<void>
+}
+
+const meetingTables = [
+  'slides',
+  'transcripts',
+  'recordings',
+  'ai_drafts',
+  'agenda_summaries',
+  'decisions',
+  'action_items',
+  'notes',
+  'minutes',
+  'evaluations',
+  'evaluation_respondents',
+  'attendance',
+  'agendas',
+]
+
+async function deletePrefix(bucket: SlideBucket, prefix: string) {
+  let cursor: string | undefined
+  do {
+    const page = await bucket.list(cursor ? { prefix, cursor } : { prefix })
+    for (const object of page.objects ?? []) await bucket.delete(object.key)
+    cursor = page.truncated && page.cursor ? page.cursor : undefined
+  } while (cursor)
+}
+
 export const onRequestDelete = async (context: {
   request: Request
-  env: Env
+  env: Env & { SLIDES: SlideBucket }
   params: { id?: string | string[] }
 }): Promise<Response> => {
   const chair = await requireChair(context.env, context.request)
   if (chair instanceof Response) return chair
   const id = routeId(context.params)
   if (!id) return json(null, 400)
+  const existing = await context.env.DB.prepare(`SELECT id FROM meetings WHERE id = ?`)
+    .bind(id)
+    .first<{ id: string }>()
+  if (!existing) return json(null, 404)
 
-  await context.env.DB.prepare(`DELETE FROM attendance WHERE meeting_id = ?`).bind(id).run()
+  await deletePrefix(context.env.SLIDES, `meetings/${id}/`)
+  await deletePrefix(context.env.SLIDES, `audio/${id}/`)
+  await context.env.DB.prepare(
+    `DELETE FROM vote_ballots WHERE vote_id IN (SELECT id FROM votes WHERE meeting_id = ?)`,
+  )
+    .bind(id)
+    .run()
+  await context.env.DB.prepare(
+    `DELETE FROM vote_voters WHERE vote_id IN (SELECT id FROM votes WHERE meeting_id = ?)`,
+  )
+    .bind(id)
+    .run()
+  await context.env.DB.prepare(`DELETE FROM votes WHERE meeting_id = ?`).bind(id).run()
+  for (const table of meetingTables) {
+    await context.env.DB.prepare(`DELETE FROM ${table} WHERE meeting_id = ?`).bind(id).run()
+  }
+  await context.env.DB.prepare(`UPDATE proposals SET adopted_meeting_id = NULL WHERE adopted_meeting_id = ?`)
+    .bind(id)
+    .run()
   const result = await context.env.DB.prepare(`DELETE FROM meetings WHERE id = ?`).bind(id).run()
   if (!result.meta?.changes) return json(null, 404)
   return json({ ok: true })
