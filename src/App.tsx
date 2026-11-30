@@ -827,6 +827,12 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
                   setExecPerspective(key)
                   setSection('실행')
                 }}
+                onOpenMeeting={(id) => {
+                  setFocusAgenda(null)
+                  setDetailTab('안건')
+                  setDetailId(id)
+                  setSection('회의')
+                }}
               />
             ) : section === '실행' ? (
               <ExecutionBoard
@@ -5045,6 +5051,184 @@ type StrategyData = {
   metrics: StrategyMetric[]
 }
 
+function eventSpans(item: ScheduleEvent, year: number) {
+  const finish = item.end_date || item.start_date
+  if (item.repeat_yearly === 1) {
+    const start = Number(item.start_date.slice(5, 7))
+    const end = Number(finish.slice(5, 7))
+    if (start <= end) return [{ start, end }]
+    return [
+      { start, end: 12 },
+      { start: 1, end },
+    ]
+  }
+  const startYear = Number(item.start_date.slice(0, 4))
+  const endYear = Number(finish.slice(0, 4))
+  if (endYear < year || startYear > year) return []
+  return [
+    {
+      start: startYear < year ? 1 : Number(item.start_date.slice(5, 7)),
+      end: endYear > year ? 12 : Number(finish.slice(5, 7)),
+    },
+  ]
+}
+
+function packBars(items: ScheduleEvent[], year: number) {
+  const bars = items.flatMap((event) => eventSpans(event, year).map((span) => ({ event, ...span, lane: 0 })))
+  bars.sort((a, b) => a.start - b.start || a.end - b.end)
+  const ends: number[] = []
+  for (const bar of bars) {
+    let lane = ends.findIndex((end) => end < bar.start)
+    if (lane < 0) {
+      lane = ends.length
+      ends.push(bar.end)
+    } else ends[lane] = bar.end
+    bar.lane = lane
+  }
+  return bars
+}
+
+function Roadmap({
+  year,
+  links,
+  onOpenMeeting,
+  onDecisions,
+}: {
+  year: number
+  links: TrackData | null
+  onOpenMeeting: (id: string) => void
+  onDecisions: (perspective: string) => void
+}) {
+  const [events, setEvents] = useState<ScheduleEvent[]>([])
+  const [meetings, setMeetings] = useState<MeetingItem[]>([])
+  const [picked, setPicked] = useState<string | null>(null)
+  const today = seoulDay()
+  const nowYear = Number(today.slice(0, 4))
+  const nowMonth = Number(today.slice(5, 7))
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      fetch('/api/events', { cache: 'no-store' }).then(async (res) => (res.ok ? ((await res.json()) as { events: ScheduleEvent[] }) : null)),
+      fetch('/api/meetings', { cache: 'no-store' }).then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null)),
+    ])
+      .then(([eventBody, meetingBody]) => {
+        if (cancelled) return
+        setEvents(eventBody?.events ?? [])
+        setMeetings([...(meetingBody?.upcoming ?? []), ...(meetingBody?.past ?? [])])
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const yearMeetings = meetings.filter((item) => meetingDay(item.starts_at).startsWith(`${year}-`))
+  const visible = events.filter((item) => item.perspective && eventSpans(item, year).length > 0)
+  const pickedEvent = visible.find((item) => item.id === picked) ?? null
+
+  function now(month: number) {
+    return year === nowYear && month === nowMonth
+  }
+
+  return (
+    <div className="roadmap-layout">
+      <div className="roadmap-scroll">
+        <div className="roadmap-sheet">
+          <div className="roadmap-head">
+            <span />
+            <div className="roadmap-months">
+              {Array.from({ length: 12 }, (_, index) => (
+                <span key={index + 1} className={now(index + 1) ? 'is-now' : undefined}>
+                  {index + 1}월
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="roadmap-row">
+            <span className="roadmap-label tone-1">전략회의</span>
+            <div className="roadmap-track">
+              {Array.from({ length: 12 }, (_, index) => {
+                const month = index + 1
+                const rows = yearMeetings.filter((item) => Number(meetingDay(item.starts_at).slice(5, 7)) === month)
+                return (
+                  <div key={month} className={now(month) ? 'roadmap-cell is-now' : 'roadmap-cell'}>
+                    {rows.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="roadmap-diamond"
+                        aria-label={item.title}
+                        onClick={() => onOpenMeeting(item.id)}
+                      />
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          {perspectives.map((item) => {
+            const bars = packBars(
+              visible.filter((event) => event.perspective === item.key),
+              year,
+            )
+            const lanes = Math.max(1, ...bars.map((bar) => bar.lane + 1))
+            return (
+              <div key={item.key} className="roadmap-row">
+                <span className={`roadmap-label ${item.tone}`}>{item.name}</span>
+                <div className="roadmap-track is-bars" style={{ height: lanes * 40 }}>
+                  <div className="roadmap-shade">
+                    {Array.from({ length: 12 }, (_, index) => (
+                      <span key={index + 1} className={now(index + 1) ? 'is-now' : undefined} />
+                    ))}
+                  </div>
+                  {bars.map((bar) => {
+                    const fill = bar.event.progress == null ? 0 : Math.min(100, Math.max(0, bar.event.progress))
+                    return (
+                      <button
+                        key={`${bar.event.id}-${bar.start}`}
+                        type="button"
+                        className={picked === bar.event.id ? `roadmap-bar is-on ${item.tone}` : `roadmap-bar ${item.tone}`}
+                        style={{
+                          left: `${((bar.start - 1) / 12) * 100}%`,
+                          width: `${((bar.end - bar.start + 1) / 12) * 100}%`,
+                          top: bar.lane * 40 + 4,
+                        }}
+                        onClick={() => setPicked(bar.event.id)}
+                      >
+                        <i style={{ width: `${fill}%` }} />
+                        <span>{bar.event.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <aside className="roadmap-detail">
+        {pickedEvent ? (
+          <>
+            <h2>{pickedEvent.title}</h2>
+            <p>기간 {pickedEvent.end_date && pickedEvent.end_date !== pickedEvent.start_date ? `${pickedEvent.start_date} ~ ${pickedEvent.end_date}` : pickedEvent.start_date}</p>
+            <p>장소 {pickedEvent.location || '—'}</p>
+            <p>메모 {pickedEvent.memo || '—'}</p>
+            <p className="num">진행률 {pickedEvent.progress == null ? '—' : `${formatGrouped(pickedEvent.progress)}%`}</p>
+            <button
+              type="button"
+              className="bsc-decision-link"
+              onClick={() => pickedEvent.perspective && onDecisions(pickedEvent.perspective)}
+            >
+              이 관점의 결정 {formatGrouped(perspectiveCounts(links, pickedEvent.perspective ?? '').decisions)}건 보기
+            </button>
+          </>
+        ) : null}
+      </aside>
+    </div>
+  )
+}
+
 function perspectiveCounts(links: TrackData | null, key: string) {
   const picked = (links?.decisions ?? []).filter((item) => item.perspective === key)
   const agendas = new Set(picked.map((item) => item.agenda_id))
@@ -5056,8 +5240,17 @@ function perspectiveCounts(links: TrackData | null, key: string) {
   }
 }
 
-function StrategyBoard({ chair, onDecisions }: { chair: boolean; onDecisions: (perspective: string) => void }) {
+function StrategyBoard({
+  chair,
+  onDecisions,
+  onOpenMeeting,
+}: {
+  chair: boolean
+  onDecisions: (perspective: string) => void
+  onOpenMeeting: (id: string) => void
+}) {
   const [year, setYear] = useState<number | null>(null)
+  const [face, setFace] = useState<'bsc' | 'roadmap'>('bsc')
   const [data, setData] = useState<StrategyData | null>(null)
   const [links, setLinks] = useState<TrackData | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -5219,6 +5412,18 @@ function StrategyBoard({ chair, onDecisions }: { chair: boolean; onDecisions: (p
           ))}
         </select>
       </label>
+      <div className="tabs roadmap-tabs">
+        <button type="button" aria-current={face === 'bsc' ? 'page' : undefined} onClick={() => setFace('bsc')}>
+          BSC 지표
+        </button>
+        <button type="button" aria-current={face === 'roadmap' ? 'page' : undefined} onClick={() => setFace('roadmap')}>
+          연간 로드맵
+        </button>
+      </div>
+      {face === 'roadmap' && year != null ? (
+        <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} />
+      ) : null}
+      {face === 'bsc' ? (
       <div className="bsc-grid">
         {perspectives.map((item) => {
           const rows = metrics.filter((metric) => metric.perspective === item.key)
@@ -5371,6 +5576,7 @@ function StrategyBoard({ chair, onDecisions }: { chair: boolean; onDecisions: (p
           )
         })}
       </div>
+      ) : null}
     </div>
   )
 }
