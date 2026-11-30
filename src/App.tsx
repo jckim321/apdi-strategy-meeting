@@ -1058,8 +1058,7 @@ function eventTone(category: string) {
 function CalendarBoard({
   mode,
   chair,
-  theme,
-  onTheme,
+  wantCreate,
   meetings,
   onMode,
   onOpenMeeting,
@@ -1067,8 +1066,7 @@ function CalendarBoard({
 }: {
   mode: 'month' | 'year'
   chair: boolean
-  theme: ThemeName
-  onTheme: (theme: ThemeName) => void
+  wantCreate: number
   meetings: MeetingItem[]
   onMode: (mode: 'month' | 'year') => void
   onOpenMeeting: (id: string) => void
@@ -1128,8 +1126,19 @@ function CalendarBoard({
     setMemo(item?.memo ?? '')
     setRepeat(item?.repeat_yearly === 1)
     setPerspective(item?.perspective ?? '')
-    setProgress(item?.progress == null ? '' : String(item.progress))
+    setProgress(item?.progress == null ? '0' : String(item.progress))
   }
+
+  const selectedRef = useRef<string | null>(null)
+  selectedRef.current = selected
+  const seenCreate = useRef(0)
+
+  useEffect(() => {
+    if (wantCreate === 0 || wantCreate === seenCreate.current) return
+    seenCreate.current = wantCreate
+    const phone = window.matchMedia('(max-width: 768px)').matches
+    beginEvent(null, phone && selectedRef.current ? selectedRef.current : seoulDay(), false)
+  }, [wantCreate])
 
   function pickDay(day: string) {
     if (window.matchMedia('(max-width: 768px)').matches) {
@@ -1153,7 +1162,7 @@ function CalendarBoard({
         memo,
         repeat_yearly: repeat ? 1 : 0,
         perspective: perspective || null,
-        progress: progress.trim() === '' ? null : Number(progress),
+        progress: Number(progress),
       }
       const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
         method: editing ? 'PUT' : 'POST',
@@ -1244,91 +1253,145 @@ function CalendarBoard({
     .sort((a, b) => a.day.localeCompare(b.day) || a.label.localeCompare(b.label, 'ko'))
     .slice(0, 5)
 
+  function weekBars(days: Array<string | null>) {
+    const defs: Array<{ key: string; label: string; tone: string; go: () => void; hit: (day: string) => boolean }> = []
+    for (const meeting of meetings) {
+      const day = meetingDay(meeting.starts_at)
+      if (!days.includes(day)) continue
+      defs.push({
+        key: `meeting-${meeting.id}`,
+        label: meeting.title,
+        tone: 'tone-meeting',
+        go: () => onOpenMeeting(meeting.id),
+        hit: (value) => value === day,
+      })
+    }
+    for (const day of days) {
+      if (!day) continue
+      const due = dues.get(day) ?? 0
+      if (due > 0) {
+        defs.push({
+          key: `due-${day}`,
+          label: `과제 기한 ${formatGrouped(due)}건`,
+          tone: 'tone-due',
+          go: onExecution,
+          hit: (value) => value === day,
+        })
+      }
+    }
+    for (const item of events) {
+      if (!days.some((day) => day != null && eventOn(item, day))) continue
+      defs.push({
+        key: `event-${item.id}`,
+        label: item.title,
+        tone: eventTone(item.category),
+        go: () => beginEvent(item, days.find((day) => day != null && eventOn(item, day)) ?? item.start_date, !chair),
+        hit: (value) => eventOn(item, value),
+      })
+    }
+    const bars = defs
+      .map((def) => {
+        let start = -1
+        let end = -1
+        days.forEach((day, index) => {
+          if (day != null && def.hit(day)) {
+            if (start < 0) start = index
+            end = index
+          }
+        })
+        return { key: def.key, label: def.label, tone: def.tone, go: def.go, start, end, lane: 0 }
+      })
+      .filter((bar) => bar.start >= 0)
+    bars.sort((a, b) => a.start - b.start || b.end - a.end)
+    const laneEnds: number[] = []
+    for (const bar of bars) {
+      let lane = laneEnds.findIndex((end) => end < bar.start)
+      if (lane < 0) {
+        lane = laneEnds.length
+        laneEnds.push(bar.end)
+      } else laneEnds[lane] = bar.end
+      bar.lane = lane
+    }
+    return bars
+  }
+
   const cells = monthCells(cursor.year, cursor.month)
+  const weeks: Array<Array<string | null>> = []
+  for (let index = 0; index < cells.length; index += 7) weeks.push(cells.slice(index, index + 7))
   const selectedMarks = selected ? marksFor(selected) : []
 
   return (
     <div>
-      <div className="screen-head">
-        <h1>일정</h1>
-        <div className="screen-tools">
-          {chair ? (
-            <button
-              type="button"
-              className="action small"
-              onClick={() => beginEvent(null, selected && window.matchMedia('(max-width: 768px)').matches ? selected : today, false)}
-            >
-              + 일정 추가
-            </button>
-          ) : null}
-          <ThemeSwitch theme={theme} onTheme={onTheme} />
-        </div>
-      </div>
       {open ? (
-        <form className="meeting-form" onSubmit={(event) => void saveEvent(event)}>
-          <label>
-            제목
-            <input value={title} onChange={(event) => setTitle(event.target.value)} required disabled={readOnly} />
-          </label>
-          <label>
-            분류
-            <select value={category} onChange={(event) => setCategory(event.target.value)} disabled={readOnly}>
-              {eventCategories.map((item) => (
-                <option key={item.key} value={item.key}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            시작일
-            <input type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={readOnly} />
-          </label>
-          <label>
-            종료일
-            <input type="date" value={end} min={start} onChange={(event) => setEnd(event.target.value)} disabled={readOnly} />
-          </label>
-          <label>
-            장소
-            <input value={location} onChange={(event) => setLocation(event.target.value)} disabled={readOnly} />
-          </label>
-          <label>
-            메모
-            <textarea value={memo} onChange={(event) => setMemo(event.target.value)} disabled={readOnly} />
-          </label>
-          <label className="cal-check">
-            <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={readOnly} />
-            매년 반복
-          </label>
-          {readOnly ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
-          <label>
-            진행률
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={1}
-              value={progress}
-              onChange={(event) => setProgress(event.target.value)}
-              disabled={readOnly}
-            />
-          </label>
-          <div className="meeting-actions">
-            {readOnly ? null : (
-              <button type="submit" className="action" disabled={busy}>
-                저장
+        <div className="cal-drawer" role="dialog" aria-label={editing ? '일정 수정' : '일정 추가'}>
+          <form className="meeting-form" onSubmit={(event) => void saveEvent(event)}>
+            <label>
+              제목
+              <input value={title} onChange={(event) => setTitle(event.target.value)} required disabled={readOnly} />
+            </label>
+            <label>
+              분류
+              <select value={category} onChange={(event) => setCategory(event.target.value)} disabled={readOnly}>
+                {eventCategories.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              시작일
+              <input type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={readOnly} />
+            </label>
+            <label>
+              종료일
+              <input type="date" value={end} min={start} onChange={(event) => setEnd(event.target.value)} disabled={readOnly} />
+            </label>
+            <label>
+              장소
+              <input value={location} onChange={(event) => setLocation(event.target.value)} disabled={readOnly} />
+            </label>
+            <label>
+              메모
+              <textarea value={memo} onChange={(event) => setMemo(event.target.value)} disabled={readOnly} />
+            </label>
+            <label className="cal-check">
+              <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={readOnly} />
+              매년 반복
+            </label>
+            {readOnly ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
+            <label className="cal-progress">
+              진행률
+              <span className="cal-progress-row">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Number(progress) || 0}
+                  onChange={(event) => setProgress(event.target.value)}
+                  disabled={readOnly}
+                />
+                <b className="num">{formatGrouped(Number(progress) || 0)}%</b>
+              </span>
+            </label>
+            <div className="meeting-actions">
+              {readOnly ? null : (
+                <button type="submit" className="action" disabled={busy}>
+                  저장
+                </button>
+              )}
+              {editing && chair && !readOnly ? (
+                <button type="button" className="action secondary" onClick={() => void removeEvent()}>
+                  삭제
+                </button>
+              ) : null}
+              <button type="button" className="action secondary" onClick={() => setOpen(false)}>
+                {readOnly ? '닫기' : '취소'}
               </button>
-            )}
-            {editing && chair && !readOnly ? (
-              <button type="button" className="action secondary" onClick={() => void removeEvent()}>
-                삭제
-              </button>
-            ) : null}
-            <button type="button" className="action secondary" onClick={() => setOpen(false)}>
-              {readOnly ? '닫기' : '취소'}
-            </button>
-          </div>
-        </form>
+            </div>
+          </form>
+        </div>
       ) : null}
       {mode === 'year' ? (
         <>
@@ -1397,31 +1460,38 @@ function CalendarBoard({
                 </span>
               ))}
             </div>
-            <div className="cal-grid">
-              {cells.map((day, index) => {
-                if (!day) return <div key={`empty-${index}`} className="cal-day is-out" />
-                const marks = marksFor(day)
-                const shown = marks.slice(0, 3)
-                const extra = marks.length - shown.length
-                const sunday = new Date(`${day}T00:00:00Z`).getUTCDay() === 0
+            <div className="cal-weeks">
+              {weeks.map((week, weekIndex) => {
+                const bars = weekBars(week)
+                const shown = bars.filter((bar) => bar.lane < 3)
+                const lanes = Math.max(1, ...shown.map((bar) => bar.lane + 1))
                 return (
-                  <div key={day} className={day === today ? 'cal-day is-today' : 'cal-day'}>
-                    <button type="button" className={sunday ? 'cal-num is-late' : 'cal-num'} onClick={() => pickDay(day)}>
-                      {Number(day.slice(8))}
-                    </button>
-                    <div className="cal-bars">
-                      {shown.map((mark) => (
-                        <button key={mark.key} type="button" className={`cal-bar ${mark.tone}`} onClick={mark.go}>
-                          {mark.label}
+                  <div key={weekIndex} className="cal-week-row" data-lanes={lanes}>
+                    {week.map((day, index) => {
+                      if (!day) return <div key={`empty-${weekIndex}-${index}`} className="cal-day is-out" />
+                      const extra = bars.filter((bar) => bar.lane >= 3 && bar.start <= index && bar.end >= index).length
+                      const sunday = new Date(`${day}T00:00:00Z`).getUTCDay() === 0
+                      return (
+                        <div key={day} className={day === today ? 'cal-day is-today' : 'cal-day'}>
+                          <button type="button" className={sunday ? 'cal-num is-late' : 'cal-num'} onClick={() => pickDay(day)}>
+                            {Number(day.slice(8))}
+                          </button>
+                          {extra > 0 ? <span className="cal-more">+{extra}</span> : null}
+                        </div>
+                      )
+                    })}
+                    <div className="cal-spans">
+                      {shown.map((bar) => (
+                        <button
+                          key={bar.key}
+                          type="button"
+                          className={`cal-span ${bar.tone}`}
+                          style={{ gridColumn: `${bar.start + 1} / ${bar.end + 2}`, gridRow: bar.lane + 1 }}
+                          onClick={bar.go}
+                        >
+                          <span style={{ maxWidth: `${100 / (bar.end - bar.start + 1)}%` }}>{bar.label}</span>
                         </button>
                       ))}
-                      {extra > 0 ? <span className="cal-more">+{extra}</span> : null}
-                    </div>
-                    <div className="cal-dots">
-                      {shown.map((mark) => (
-                        <span key={mark.key} className={`cal-dot ${mark.tone}`} />
-                      ))}
-                      {extra > 0 ? <span className="cal-more">+{extra}</span> : null}
                     </div>
                   </div>
                 )
@@ -1499,6 +1569,7 @@ function Meetings({
   const createStarted = useRef(false)
   const chair = role === 'chair'
   const [tab, setTab] = useState<'month' | 'year' | 'list'>(detailId || focusId || openCreate ? 'list' : 'month')
+  const [wantCreate, setWantCreate] = useState(0)
 
   async function loadList() {
     const res = await fetch('/api/meetings', { cache: 'no-store' })
@@ -1744,7 +1815,25 @@ function Meetings({
   }
 
   return (
-    <div>
+    <div className="schedule">
+      <div className="screen-head">
+        <h1>일정</h1>
+        <div className="screen-tools">
+          {chair ? (
+            <button
+              type="button"
+              className="action small"
+              onClick={() => {
+                if (tab === 'list') setTab('month')
+                setWantCreate((value) => value + 1)
+              }}
+            >
+              + 일정 추가
+            </button>
+          ) : null}
+          {tab === 'list' ? null : <ThemeSwitch theme={theme} onTheme={onTheme} />}
+        </div>
+      </div>
       <div className="tabs cal-tabs">
         <button type="button" aria-current={tab === 'month' ? 'page' : undefined} onClick={() => setTab('month')}>
           월
@@ -1760,8 +1849,7 @@ function Meetings({
         <CalendarBoard
           mode={tab}
           chair={chair}
-          theme={theme}
-          onTheme={onTheme}
+          wantCreate={wantCreate}
           meetings={[...(list?.upcoming ?? []), ...(list?.past ?? [])]}
           onMode={setTab}
           onOpenMeeting={(id) => {

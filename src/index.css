@@ -1957,6 +1957,15 @@ button.execution {
   }
 }
 
+.schedule .screen-head,
+.schedule .screen-tools,
+.schedule .cal-tabs,
+.cal-nav,
+.cal-drawer .meeting-actions {
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
 .cal-tabs {
   margin-bottom: 16px;
 }
@@ -1968,12 +1977,17 @@ button.execution {
   align-items: start;
 }
 
+.cal-layout > div {
+  min-width: 0;
+}
+
 .cal-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 .cal-nav h2 {
@@ -1995,9 +2009,36 @@ button.execution {
   text-align: center;
 }
 
+.cal-weeks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cal-week-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cal-week-row[data-lanes='1'] {
+  min-height: 60px;
+}
+
+.cal-week-row[data-lanes='2'] {
+  min-height: 80px;
+}
+
+.cal-week-row[data-lanes='3'] {
+  min-height: 100px;
+}
+
 .cal-day {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  min-height: 92px;
+  min-height: 0;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -2015,6 +2056,8 @@ button.execution {
 }
 
 .cal-num {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2024,6 +2067,77 @@ button.execution {
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+.cal-spans {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 18px;
+  column-gap: 4px;
+  row-gap: 2px;
+  pointer-events: none;
+}
+
+.cal-span {
+  display: block;
+  min-width: 0;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-left: 3px solid var(--muted);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.cal-span span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cal-span.tone-meeting {
+  border-left-color: var(--bsc-1);
+  background: color-mix(in srgb, var(--bsc-1) 28%, transparent);
+}
+
+.cal-span.tone-association {
+  border-left-color: var(--bsc-2);
+  background: color-mix(in srgb, var(--bsc-2) 28%, transparent);
+}
+
+.cal-span.tone-education {
+  border-left-color: var(--bsc-3);
+  background: color-mix(in srgb, var(--bsc-3) 28%, transparent);
+}
+
+.cal-span.tone-other {
+  border-left-color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+}
+
+.cal-span.tone-due {
+  border-left-color: #ff4d6a;
+  background: color-mix(in srgb, #ff4d6a 28%, transparent);
+}
+
+[data-theme='light'] .cal-span.tone-due {
+  border-left-color: color-mix(in srgb, #ff4d6a 75%, var(--text));
+  background: color-mix(in srgb, #ff4d6a 22%, transparent);
 }
 
 .cal-bars {
@@ -2152,6 +2266,10 @@ button.execution {
 }
 
 .cal-more {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  z-index: 3;
   color: var(--muted);
   font-size: 12px;
 }
@@ -2218,15 +2336,76 @@ button.execution {
   background: var(--bsc-1);
 }
 
-.cal-check {
+.cal-drawer .meeting-form label.cal-check {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
+  width: auto;
 }
 
-.cal-check input {
+.cal-drawer .meeting-form label.cal-check input {
+  display: inline-block;
   width: auto;
   margin: 0;
+}
+
+.cal-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.cal-drawer .meeting-form .cal-progress-row input[type='range'] {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cal-progress-row b {
+  flex: none;
+  min-width: 3.2em;
+  text-align: right;
+}
+
+.cal-drawer {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 100%);
+  padding: 16px;
+  overflow: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 28%);
+  animation: cal-drawer-in 0.2s ease;
+}
+
+@keyframes cal-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes cal-drawer-up {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
 }
 
 @media (max-width: 768px) {
@@ -2239,46 +2418,48 @@ button.execution {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .cal-week-row[data-lanes='1'] {
+    min-height: 78px;
+  }
+
+  .cal-week-row[data-lanes='2'] {
+    min-height: 98px;
+  }
+
+  .cal-week-row[data-lanes='3'] {
+    min-height: 118px;
+  }
+
+  .cal-spans {
+    top: 50px;
+  }
+
   .cal-day {
-    position: relative;
-    min-height: 44px;
-    padding: 0;
+    padding: 4px;
   }
 
   .cal-num {
-    position: absolute;
-    inset: 0;
     align-items: flex-start;
+    justify-content: flex-start;
     width: 100%;
-    height: 100%;
-    padding-top: 4px;
+    height: auto;
+    padding: 2px 4px 0;
   }
 
-  .cal-bars {
-    display: none;
-  }
-
-  .cal-dots {
-    display: flex;
-    justify-content: center;
-    gap: 3px;
-    position: absolute;
-    right: 0;
-    bottom: 6px;
+  .cal-drawer {
+    top: auto;
     left: 0;
-    z-index: 1;
-    pointer-events: none;
-  }
-
-  .cal-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
+    width: auto;
+    max-height: min(78vh, 640px);
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 16px 16px 0 0;
+    animation-name: cal-drawer-up;
   }
 
   .cal-day-list {
     display: block;
-    margin-top: 12px;
+    margin-top: 16px;
   }
 
   .cal-day-list button {
@@ -2296,6 +2477,8 @@ button.execution {
 
 .roadmap-tabs {
   margin: 0 0 16px;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 
 .roadmap-layout {
@@ -2388,7 +2571,7 @@ button.execution {
   flex-wrap: wrap;
   align-content: center;
   justify-content: center;
-  gap: 4px;
+  gap: 16px;
   min-height: 36px;
 }
 
