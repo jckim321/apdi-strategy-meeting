@@ -752,7 +752,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               onClick={() => setSection(item)}
             >
               {sectionIcon[item]}
-              <span>{item}</span>
+              <span>{item === '회의' ? '일정' : item}</span>
             </button>
           ))}
           {role === 'chair' ? (
@@ -810,6 +810,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             }}
             openCreate={createMeeting}
             onCreateOpened={() => setCreateMeeting(false)}
+            onExecution={() => setSection('실행')}
           />
         ) : (
           <>
@@ -975,6 +976,479 @@ function ChairAdmin() {
   )
 }
 
+const weekdays = ['일', '월', '화', '수', '목', '금', '토']
+const eventCategories = [
+  { key: 'association', name: '협회 행사', tone: 'tone-association' },
+  { key: 'education', name: '교육·심사', tone: 'tone-education' },
+  { key: 'other', name: '기타', tone: 'tone-other' },
+]
+
+type DueAction = { due_date: string | null }
+
+type ScheduleEvent = {
+  id: string
+  title: string
+  category: string
+  start_date: string
+  end_date: string | null
+  location: string | null
+  memo: string | null
+  repeat_yearly: number
+  perspective: string | null
+  progress: number | null
+}
+
+function monthCells(year: number, month: number) {
+  const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay()
+  const count = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const cells: Array<string | null> = []
+  for (let index = 0; index < first; index += 1) cells.push(null)
+  for (let day = 1; day <= count; day += 1) cells.push(`${year}-${pad2(month)}-${pad2(day)}`)
+  while (cells.length % 7 !== 0) cells.push(null)
+  return cells
+}
+
+function shiftMonth(year: number, month: number, delta: number) {
+  const index = year * 12 + (month - 1) + delta
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 }
+}
+
+function meetingDay(startsAt: string) {
+  return /^\d{4}-\d{2}-\d{2}/.test(startsAt) ? startsAt.slice(0, 10) : ''
+}
+
+function eventOn(item: ScheduleEvent, day: string) {
+  const end = item.end_date || item.start_date
+  if (item.repeat_yearly !== 1) return day >= item.start_date && day <= end
+  const monthDay = day.slice(5)
+  const start = item.start_date.slice(5)
+  const finish = end.slice(5)
+  if (start <= finish) return monthDay >= start && monthDay <= finish
+  return monthDay >= start || monthDay <= finish
+}
+
+function addDays(day: string, count: number) {
+  const [year, month, date] = day.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, date + count)).toISOString().slice(0, 10)
+}
+
+function nextEventDay(item: ScheduleEvent, today: string) {
+  const end = item.end_date || item.start_date
+  if (item.repeat_yearly !== 1) {
+    if (end < today) return null
+    return item.start_date > today ? item.start_date : today
+  }
+  for (let index = 0; index < 370; index += 1) {
+    const day = addDays(today, index)
+    if (eventOn(item, day)) return day
+  }
+  return null
+}
+
+function eventTone(category: string) {
+  return eventCategories.find((item) => item.key === category)?.tone ?? 'tone-other'
+}
+
+function CalendarBoard({
+  mode,
+  chair,
+  theme,
+  onTheme,
+  meetings,
+  onMode,
+  onOpenMeeting,
+  onExecution,
+}: {
+  mode: 'month' | 'year'
+  chair: boolean
+  theme: ThemeName
+  onTheme: (theme: ThemeName) => void
+  meetings: MeetingItem[]
+  onMode: (mode: 'month' | 'year') => void
+  onOpenMeeting: (id: string) => void
+  onExecution: () => void
+}) {
+  const today = seoulDay()
+  const [cursor, setCursor] = useState(() => {
+    const [year, month] = seoulDay().split('-').map(Number)
+    return { year, month }
+  })
+  const [events, setEvents] = useState<ScheduleEvent[]>([])
+  const [actions, setActions] = useState<DueAction[]>([])
+  const [version, setVersion] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [readOnly, setReadOnly] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [category, setCategory] = useState('association')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [location, setLocation] = useState('')
+  const [memo, setMemo] = useState('')
+  const [repeat, setRepeat] = useState(false)
+  const [perspective, setPerspective] = useState('')
+  const [progress, setProgress] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      fetch('/api/events', { cache: 'no-store' }).then(async (res) => (res.ok ? ((await res.json()) as { events: ScheduleEvent[] }) : null)),
+      fetch('/api/execution', { cache: 'no-store' }).then(async (res) =>
+        res.ok ? ((await res.json()) as { actions: DueAction[] }) : null,
+      ),
+    ])
+      .then(([eventBody, execBody]) => {
+        if (cancelled) return
+        setEvents(eventBody?.events ?? [])
+        setActions(execBody?.actions ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [version])
+
+  function beginEvent(item: ScheduleEvent | null, day: string, locked: boolean) {
+    setOpen(true)
+    setEditing(item?.id ?? null)
+    setReadOnly(locked)
+    setTitle(item?.title ?? '')
+    setCategory(item?.category ?? 'association')
+    setStart(item?.start_date ?? day)
+    setEnd(item?.end_date ?? '')
+    setLocation(item?.location ?? '')
+    setMemo(item?.memo ?? '')
+    setRepeat(item?.repeat_yearly === 1)
+    setPerspective(item?.perspective ?? '')
+    setProgress(item?.progress == null ? '' : String(item.progress))
+  }
+
+  function pickDay(day: string) {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      setSelected(day)
+      return
+    }
+    if (chair) beginEvent(null, day, false)
+  }
+
+  async function saveEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (readOnly) return
+    setBusy(true)
+    try {
+      const body = {
+        title,
+        category,
+        start_date: start,
+        end_date: end || null,
+        location,
+        memo,
+        repeat_yearly: repeat ? 1 : 0,
+        perspective: perspective || null,
+        progress: progress.trim() === '' ? null : Number(progress),
+      }
+      const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
+        method: editing ? 'PUT' : 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) return
+      setOpen(false)
+      setVersion((value) => value + 1)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeEvent() {
+    if (!editing) return
+    const res = await fetch(`/api/events/${editing}`, { method: 'DELETE', cache: 'no-store' })
+    if (!res.ok) return
+    setOpen(false)
+    setVersion((value) => value + 1)
+  }
+
+  const dues = new Map<string, number>()
+  for (const action of actions) {
+    if (!action.due_date || !/^\d{4}-\d{2}-\d{2}/.test(action.due_date)) continue
+    const day = action.due_date.slice(0, 10)
+    dues.set(day, (dues.get(day) ?? 0) + 1)
+  }
+
+  function marksFor(day: string) {
+    const marks: { key: string; label: string; tone: string; go: () => void }[] = []
+    for (const meeting of meetings) {
+      if (meetingDay(meeting.starts_at) !== day) continue
+      marks.push({
+        key: meeting.id,
+        label: meeting.title,
+        tone: 'tone-meeting',
+        go: () => onOpenMeeting(meeting.id),
+      })
+    }
+    const due = dues.get(day) ?? 0
+    if (due > 0) {
+      marks.push({
+        key: `due-${day}`,
+        label: `과제 기한 ${formatGrouped(due)}건`,
+        tone: 'tone-due',
+        go: onExecution,
+      })
+    }
+    for (const item of events) {
+      if (!eventOn(item, day)) continue
+      marks.push({
+        key: item.id,
+        label: item.title,
+        tone: eventTone(item.category),
+        go: () => beginEvent(item, day, !chair),
+      })
+    }
+    return marks
+  }
+
+  const upcoming = [
+    ...meetings
+      .filter((meeting) => meeting.status !== 'ended' && meetingDay(meeting.starts_at) >= today)
+      .map((meeting) => ({
+        key: meeting.id,
+        day: meetingDay(meeting.starts_at),
+        label: meeting.title,
+        tone: 'tone-meeting',
+        go: () => onOpenMeeting(meeting.id),
+      })),
+    ...events.flatMap((item) => {
+      const day = nextEventDay(item, today)
+      if (!day) return []
+      return [{ key: item.id, day, label: item.title, tone: eventTone(item.category), go: () => beginEvent(item, day, !chair) }]
+    }),
+    ...[...dues.entries()]
+      .filter(([day]) => day >= today)
+      .map(([day, count]) => ({
+        key: `due-${day}`,
+        day,
+        label: `과제 기한 ${formatGrouped(count)}건`,
+        tone: 'tone-due',
+        go: onExecution,
+      })),
+  ]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.label.localeCompare(b.label, 'ko'))
+    .slice(0, 5)
+
+  const cells = monthCells(cursor.year, cursor.month)
+  const selectedMarks = selected ? marksFor(selected) : []
+
+  return (
+    <div>
+      <div className="screen-head">
+        <h1>일정</h1>
+        <div className="screen-tools">
+          {chair ? (
+            <button
+              type="button"
+              className="action small"
+              onClick={() => beginEvent(null, selected && window.matchMedia('(max-width: 768px)').matches ? selected : today, false)}
+            >
+              + 일정 추가
+            </button>
+          ) : null}
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
+        </div>
+      </div>
+      {open ? (
+        <form className="meeting-form" onSubmit={(event) => void saveEvent(event)}>
+          <label>
+            제목
+            <input value={title} onChange={(event) => setTitle(event.target.value)} required disabled={readOnly} />
+          </label>
+          <label>
+            분류
+            <select value={category} onChange={(event) => setCategory(event.target.value)} disabled={readOnly}>
+              {eventCategories.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            시작일
+            <input type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={readOnly} />
+          </label>
+          <label>
+            종료일
+            <input type="date" value={end} min={start} onChange={(event) => setEnd(event.target.value)} disabled={readOnly} />
+          </label>
+          <label>
+            장소
+            <input value={location} onChange={(event) => setLocation(event.target.value)} disabled={readOnly} />
+          </label>
+          <label>
+            메모
+            <textarea value={memo} onChange={(event) => setMemo(event.target.value)} disabled={readOnly} />
+          </label>
+          <label className="cal-check">
+            <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={readOnly} />
+            매년 반복
+          </label>
+          {readOnly ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
+          <label>
+            진행률
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={progress}
+              onChange={(event) => setProgress(event.target.value)}
+              disabled={readOnly}
+            />
+          </label>
+          <div className="meeting-actions">
+            {readOnly ? null : (
+              <button type="submit" className="action" disabled={busy}>
+                저장
+              </button>
+            )}
+            {editing && chair && !readOnly ? (
+              <button type="button" className="action secondary" onClick={() => void removeEvent()}>
+                삭제
+              </button>
+            ) : null}
+            <button type="button" className="action secondary" onClick={() => setOpen(false)}>
+              {readOnly ? '닫기' : '취소'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {mode === 'year' ? (
+        <>
+          <div className="cal-nav">
+            <button type="button" className="action secondary" aria-label="이전 해" onClick={() => setCursor((current) => ({ ...current, year: current.year - 1 }))}>
+              이전
+            </button>
+            <h2>{cursor.year}년</h2>
+            <button type="button" className="action secondary" aria-label="다음 해" onClick={() => setCursor((current) => ({ ...current, year: current.year + 1 }))}>
+              다음
+            </button>
+          </div>
+          <div className="year-grid">
+            {Array.from({ length: 12 }, (_, index) => {
+              const month = index + 1
+              const days = monthCells(cursor.year, month).filter((day): day is string => day != null)
+              const meetingCount = meetings.filter((item) => days.includes(meetingDay(item.starts_at))).length
+              const eventCount = events.filter((item) => days.some((day) => eventOn(item, day))).length
+              const dueCount = days.filter((day) => dues.has(day)).length
+              return (
+                <button
+                  key={month}
+                  type="button"
+                  className="year-cell"
+                  onClick={() => {
+                    setCursor((current) => ({ year: current.year, month }))
+                    onMode('month')
+                  }}
+                >
+                  <span>{month}월</span>
+                  <b className="num">{formatGrouped(meetingCount + eventCount + dueCount)}</b>
+                  {meetingCount > 0 ? <span className="year-meet" aria-label="회의 있음" /> : null}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ) : (
+        <div className="cal-layout">
+          <div>
+            <div className="cal-nav">
+              <button
+                type="button"
+                className="action secondary"
+                aria-label="이전 달"
+                onClick={() => setCursor((current) => shiftMonth(current.year, current.month, -1))}
+              >
+                이전
+              </button>
+              <h2>
+                {cursor.year}년 {cursor.month}월
+              </h2>
+              <button
+                type="button"
+                className="action secondary"
+                aria-label="다음 달"
+                onClick={() => setCursor((current) => shiftMonth(current.year, current.month, 1))}
+              >
+                다음
+              </button>
+            </div>
+            <div className="cal-week">
+              {weekdays.map((name, index) => (
+                <span key={name} className={index === 0 ? 'is-late' : undefined}>
+                  {name}
+                </span>
+              ))}
+            </div>
+            <div className="cal-grid">
+              {cells.map((day, index) => {
+                if (!day) return <div key={`empty-${index}`} className="cal-day is-out" />
+                const marks = marksFor(day)
+                const shown = marks.slice(0, 3)
+                const extra = marks.length - shown.length
+                const sunday = new Date(`${day}T00:00:00Z`).getUTCDay() === 0
+                return (
+                  <div key={day} className={day === today ? 'cal-day is-today' : 'cal-day'}>
+                    <button type="button" className={sunday ? 'cal-num is-late' : 'cal-num'} onClick={() => pickDay(day)}>
+                      {Number(day.slice(8))}
+                    </button>
+                    <div className="cal-bars">
+                      {shown.map((mark) => (
+                        <button key={mark.key} type="button" className={`cal-bar ${mark.tone}`} onClick={mark.go}>
+                          {mark.label}
+                        </button>
+                      ))}
+                      {extra > 0 ? <span className="cal-more">+{extra}</span> : null}
+                    </div>
+                    <div className="cal-dots">
+                      {shown.map((mark) => (
+                        <span key={mark.key} className={`cal-dot ${mark.tone}`} />
+                      ))}
+                      {extra > 0 ? <span className="cal-more">+{extra}</span> : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            {selected ? (
+              <div className="cal-day-list">
+                <p className="num">{selected}</p>
+                {selectedMarks.length === 0 ? <p className="empty-note">아직 데이터가 없습니다</p> : null}
+                {selectedMarks.map((mark) => (
+                  <button key={mark.key} type="button" className={mark.tone} onClick={mark.go}>
+                    {mark.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <aside className="cal-upcoming">
+            <h2>다가오는 일정</h2>
+            {upcoming.length === 0 ? <p className="empty-note">아직 데이터가 없습니다</p> : null}
+            {upcoming.map((item) => (
+              <button key={`${item.tone}-${item.key}`} type="button" className={item.tone} onClick={item.go}>
+                <span className="num">{item.day}</span>
+                {item.label}
+              </button>
+            ))}
+          </aside>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Meetings({
   role,
   theme,
@@ -988,6 +1462,7 @@ function Meetings({
   onDetailOpened,
   openCreate,
   onCreateOpened,
+  onExecution,
 }: {
   role: string
   theme: ThemeName
@@ -1001,6 +1476,7 @@ function Meetings({
   onDetailOpened: () => void
   openCreate: boolean
   onCreateOpened: () => void
+  onExecution: () => void
 }) {
   const [list, setList] = useState<MeetingList | null>(null)
   const [agendaCounts, setAgendaCounts] = useState<Record<string, number>>({})
@@ -1016,6 +1492,7 @@ function Meetings({
   const [busy, setBusy] = useState(false)
   const createStarted = useRef(false)
   const chair = role === 'chair'
+  const [tab, setTab] = useState<'month' | 'year' | 'list'>(detailId || focusId || openCreate ? 'list' : 'month')
 
   async function loadList() {
     const res = await fetch('/api/meetings', { cache: 'no-store' })
@@ -1261,6 +1738,35 @@ function Meetings({
   }
 
   return (
+    <div>
+      <div className="tabs cal-tabs">
+        <button type="button" aria-current={tab === 'month' ? 'page' : undefined} onClick={() => setTab('month')}>
+          월
+        </button>
+        <button type="button" aria-current={tab === 'year' ? 'page' : undefined} onClick={() => setTab('year')}>
+          연간
+        </button>
+        <button type="button" aria-current={tab === 'list' ? 'page' : undefined} onClick={() => setTab('list')}>
+          회의 목록
+        </button>
+      </div>
+      {tab === 'list' ? null : (
+        <CalendarBoard
+          mode={tab}
+          chair={chair}
+          theme={theme}
+          onTheme={onTheme}
+          meetings={[...(list?.upcoming ?? []), ...(list?.past ?? [])]}
+          onMode={setTab}
+          onOpenMeeting={(id) => {
+            onFocusUsed()
+            setFace('workspace')
+            void loadDetail(id)
+          }}
+          onExecution={onExecution}
+        />
+      )}
+      {tab === 'list' ? (
     <div className="meeting">
       <div className="screen-head">
         <h1>회의</h1>
@@ -1300,6 +1806,8 @@ function Meetings({
           }}
         />
       </section>
+    </div>
+      ) : null}
     </div>
   )
 }
