@@ -49,6 +49,8 @@ type HomeData = {
   minutes_meeting_id: string | null
   evaluations_due: number
   evaluation_meeting_id: string | null
+  votes_waiting: number
+  votes_meeting_id: string | null
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
   bsc?: { perspective: string; score: number | null; metrics: { name: string; rate: number | null }[] }[]
@@ -439,6 +441,13 @@ function CommandHome({
               count: home.evaluations_due,
               go: () =>
                 home.evaluation_meeting_id ? onEval(home.evaluation_meeting_id) : onSection('회의'),
+            }
+          : null,
+        home.votes_waiting > 0
+          ? {
+              label: '투표 대기',
+              count: home.votes_waiting,
+              go: () => (home.votes_meeting_id ? onOpen(home.votes_meeting_id, '안건') : onSection('회의')),
             }
           : null,
       ].filter((row) => row != null)
@@ -2783,12 +2792,14 @@ function Minutes({
   chair,
   onPark,
   scope = 'board',
+  voteTick = 0,
   children,
 }: {
   meetingId: string
   chair: boolean
   onPark?: (agendaId: string) => void
   scope?: 'board' | 'wrap'
+  voteTick?: number
   children?: (board: {
     wholeCount: number
     wholeDrafts: ReactNode
@@ -2869,7 +2880,7 @@ function Minutes({
     return () => {
       cancelled = true
     }
-  }, [meetingId, chair])
+  }, [meetingId, chair, voteTick])
 
   useEffect(() => {
     if (!needsMeetingPeople) return
@@ -3028,7 +3039,7 @@ function Minutes({
             const shared = { meetingId, agenda, chair, locked, onChange: load }
             return {
               count: itemDrafts.length,
-              record: <AgendaMinutes {...shared} part="record" drafts={[]} transcripts={[]} />,
+              record: <AgendaMinutes {...shared} part="record" voteTick={voteTick} drafts={[]} transcripts={[]} />,
               drafts: <AgendaMinutes {...shared} part="drafts" drafts={itemDrafts} transcripts={textsFor(agenda.id)} />,
               notes: <AgendaMinutes {...shared} part="notes" drafts={[]} transcripts={[]} />,
               quick: (
@@ -3195,6 +3206,7 @@ function AgendaMinutes({
   onChange,
   part = 'all',
   onPark,
+  voteTick = 0,
 }: {
   meetingId: string
   agenda: MinuteAgenda
@@ -3205,6 +3217,7 @@ function AgendaMinutes({
   onChange: () => Promise<void>
   part?: 'all' | 'record' | 'drafts' | 'notes' | 'quick'
   onPark?: () => void
+  voteTick?: number
 }) {
   const savedSummary = agenda.summary ?? ''
   const [summaryBase, setSummaryBase] = useState(savedSummary)
@@ -3554,6 +3567,7 @@ function AgendaMinutes({
         <p className="minute-label">실행과제</p>
         {actionRows}
         {noteBox}
+        <VoteLog meetingId={meetingId} agendaId={agenda.id} tick={voteTick} />
       </div>
     )
   }
@@ -4432,6 +4446,278 @@ function Recording({
   })
 }
 
+type VoteChoice = 'yes' | 'abstain' | 'no'
+type VoteItem = {
+  id: string
+  agenda_id: string
+  statement: string
+  mode: 'live' | 'post'
+  anonymous: number
+  status: 'open' | 'closed'
+  deadline: string | null
+  outcome: 'passed' | 'rejected' | 'parked' | null
+  responded: number
+  total: number
+  mine: VoteChoice | null
+  yes?: number
+  abstain?: number
+  no?: number
+  ballots?: { name: string; choice: VoteChoice }[]
+}
+
+const voteChoiceLabel: Record<VoteChoice, string> = { yes: '찬성', abstain: '보류', no: '반대' }
+const voteModeLabel = { live: '회의 중', post: '회의 후' }
+const voteOutcomeLabel = { passed: '가결', rejected: '부결', parked: '보류' }
+
+function voteDeadlineDefault() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(Date.now() + 72 * 3600000))
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? '00'
+  return `${pick('year')}-${pick('month')}-${pick('day')}T${pick('hour')}:${pick('minute')}`
+}
+
+function VoteCreate({ meetingId, agendaId, onDone }: { meetingId: string; agendaId: string; onDone: () => void }) {
+  const [statement, setStatement] = useState('')
+  const [mode, setMode] = useState<'live' | 'post'>('live')
+  const [deadline, setDeadline] = useState('')
+  const [anonymous, setAnonymous] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  function chooseMode(next: 'live' | 'post') {
+    setMode(next)
+    if (next === 'post' && !deadline) setDeadline(voteDeadlineDefault())
+  }
+
+  async function start(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/votes`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agenda_id: agendaId,
+          statement,
+          mode,
+          anonymous: anonymous ? 1 : 0,
+          deadline: mode === 'post' ? deadline : null,
+        }),
+      })
+      if (!res.ok) return
+      setStatement('')
+      setAnonymous(false)
+      onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="vote-card" onSubmit={(event) => void start(event)}>
+      <h3>결론 투표</h3>
+      <label>
+        결론 문장
+        <textarea value={statement} onChange={(event) => setStatement(event.target.value)} required />
+      </label>
+      <label>
+        방식
+        <select value={mode} onChange={(event) => chooseMode(event.target.value === 'post' ? 'post' : 'live')}>
+          <option value="live">회의 중</option>
+          <option value="post">회의 후</option>
+        </select>
+      </label>
+      {mode === 'post' ? (
+        <label>
+          마감 시각
+          <input type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} required />
+        </label>
+      ) : null}
+      <label className="vote-check">
+        <input type="checkbox" checked={anonymous} onChange={(event) => setAnonymous(event.target.checked)} />
+        무기명
+      </label>
+      <div className="vote-actions">
+        <button type="submit" className="action" disabled={busy}>
+          시작
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function VoteCard({
+  meetingId,
+  vote,
+  chair,
+  marked,
+  onDone,
+  onParked,
+}: {
+  meetingId: string
+  vote: VoteItem
+  chair: boolean
+  marked?: boolean
+  onDone: () => void
+  onParked: () => void
+}) {
+  const [perspective, setPerspective] = useState('')
+  const [busy, setBusy] = useState(false)
+  const closed = vote.status === 'closed'
+
+  async function send(path: string, body: unknown) {
+    setBusy(true)
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) return
+      onDone()
+      if (body && typeof body === 'object' && 'outcome' in body && (body as { outcome?: string }).outcome === 'parked') onParked()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <article className={marked ? 'vote-card vote-live' : 'vote-card'}>
+      <h3>{vote.statement}</h3>
+      <p>
+        {voteModeLabel[vote.mode]}
+        {vote.anonymous === 1 ? ' · 무기명' : ''}
+        {vote.mode === 'post' && vote.deadline ? ` · 마감 ${vote.deadline.replace('T', ' ')}` : ''}
+      </p>
+      <p className="num">
+        응답 {formatGrouped(vote.responded)}/{formatGrouped(vote.total)}
+      </p>
+      {closed ? (
+        <p className="num">
+          찬성 {formatGrouped(vote.yes ?? 0)} · 보류 {formatGrouped(vote.abstain ?? 0)} · 반대 {formatGrouped(vote.no ?? 0)}
+        </p>
+      ) : (
+        <div className="vote-actions">
+          {(['yes', 'abstain', 'no'] as const).map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              className={vote.mine === choice ? 'action' : 'action secondary'}
+              aria-pressed={vote.mine === choice}
+              disabled={busy}
+              onClick={() => void send(`/api/meetings/${meetingId}/votes/${vote.id}/ballot`, { choice })}
+            >
+              {voteChoiceLabel[choice]}
+            </button>
+          ))}
+        </div>
+      )}
+      {chair && closed && vote.anonymous !== 1 && vote.ballots ? (
+        <div>
+          {vote.ballots.map((row, index) => (
+            <p key={`${row.name}-${row.choice}-${index}`}>
+              {row.name} · {voteChoiceLabel[row.choice]}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {chair && !closed && vote.mode === 'live' ? (
+        <div className="vote-actions">
+          <button
+            type="button"
+            className="action secondary"
+            disabled={busy}
+            onClick={() => void send(`/api/meetings/${meetingId}/votes/${vote.id}/close`, {})}
+          >
+            마감
+          </button>
+        </div>
+      ) : null}
+      {chair && closed && !vote.outcome ? (
+        <div className="vote-settle">
+          <PerspectiveChips value={perspective} onChange={setPerspective} />
+          <div className="vote-actions">
+            <button
+              type="button"
+              className="action"
+              disabled={busy}
+              onClick={() =>
+                void send(`/api/meetings/${meetingId}/votes/${vote.id}/outcome`, {
+                  outcome: 'passed',
+                  perspective: perspective || null,
+                })
+              }
+            >
+              가결 → 결정으로 저장
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              disabled={busy}
+              onClick={() => void send(`/api/meetings/${meetingId}/votes/${vote.id}/outcome`, { outcome: 'rejected' })}
+            >
+              부결
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              disabled={busy}
+              onClick={() => void send(`/api/meetings/${meetingId}/votes/${vote.id}/outcome`, { outcome: 'parked' })}
+            >
+              보류함으로
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+function VoteLog({ meetingId, agendaId, tick }: { meetingId: string; agendaId: string; tick: number }) {
+  const [votes, setVotes] = useState<VoteItem[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/votes`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { votes: VoteItem[] }) : null))
+      .then((data) => {
+        if (!cancelled) setVotes((data?.votes ?? []).filter((vote) => vote.agenda_id === agendaId))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId, agendaId, tick])
+
+  if (votes.length === 0) return null
+  return (
+    <div>
+      <p className="minute-label">투표 기록</p>
+      {votes.map((vote) => (
+        <article key={vote.id} className="vote-card">
+          <p>{vote.statement}</p>
+          <p>방식 {voteModeLabel[vote.mode]}</p>
+          <p>
+            결과{' '}
+            {vote.status === 'closed'
+              ? `찬성 ${formatGrouped(vote.yes ?? 0)} · 보류 ${formatGrouped(vote.abstain ?? 0)} · 반대 ${formatGrouped(vote.no ?? 0)}`
+              : '진행 중'}
+          </p>
+          <p>처리 {vote.outcome ? voteOutcomeLabel[vote.outcome] : '—'}</p>
+        </article>
+      ))}
+    </div>
+  )
+}
+
 function MeetingRoom({
   detail,
   chair,
@@ -4468,6 +4754,8 @@ function MeetingRoom({
   const [pane, setPane] = useState<'slides' | 'record' | 'drafts'>('slides')
   const [rail, setRail] = useState<AgendaItem[]>([])
   const [railTick, setRailTick] = useState(0)
+  const [votes, setVotes] = useState<VoteItem[]>([])
+  const [voteTick, setVoteTick] = useState(0)
   const pickedTouched = useRef(false)
   const ordered = [...rail].sort((a, b) => a.order_no - b.order_no)
   const active = ordered.filter((item) => item.status !== 'parked')
@@ -4493,6 +4781,24 @@ function MeetingRoom({
       cancelled = true
     }
   }, [detail.id, railTick])
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      fetch(`/api/meetings/${detail.id}/votes`, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? ((await res.json()) as { votes: VoteItem[] }) : null))
+        .then((data) => {
+          if (!cancelled && data) setVotes(data.votes)
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, 10000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [detail.id, voteTick])
 
   useEffect(() => {
     if (pickedTouched.current) return
@@ -4550,8 +4856,26 @@ function MeetingRoom({
     )
   }
 
+  const liveCards = votes.filter((vote) => vote.mode === 'live' && (vote.status === 'open' || !vote.outcome))
+  const postCards = votes.filter((vote) => vote.mode === 'post' && (vote.status === 'open' || !vote.outcome))
+  const refreshVotes = () => setVoteTick((value) => value + 1)
+
   return (
     <div className="room">
+      {liveCards.length > 0 ? (
+        <div className="vote-phone">
+          {liveCards.map((vote) => (
+            <VoteCard
+              key={vote.id}
+              meetingId={detail.id}
+              vote={vote}
+              chair={chair}
+              onDone={refreshVotes}
+              onParked={() => setRailTick((value) => value + 1)}
+            />
+          ))}
+        </div>
+      ) : null}
       <header className="room-bar">
         <button type="button" className="action secondary" onClick={onBack}>
           ← 목록
@@ -4651,7 +4975,7 @@ function MeetingRoom({
               </button>
             ) : null}
           </aside>
-          <Minutes meetingId={detail.id} chair={chair} onPark={(id) => void park(id)}>
+          <Minutes meetingId={detail.id} chair={chair} voteTick={voteTick} onPark={(id) => void park(id)}>
             {(board) => {
               const piece = picked ? board.piece(picked) : null
               const count = picked ? (piece?.count ?? 0) : board.wholeCount
@@ -4659,6 +4983,16 @@ function MeetingRoom({
               return (
                 <>
                   <section className="room-stage">
+                    {postCards.map((vote) => (
+                      <VoteCard
+                        key={vote.id}
+                        meetingId={detail.id}
+                        vote={vote}
+                        chair={chair}
+                        onDone={refreshVotes}
+                        onParked={() => setRailTick((value) => value + 1)}
+                      />
+                    ))}
                     <h3 className="room-topic">{topic}</h3>
                     <div className="room-panes">
                       <button
@@ -4689,10 +5023,36 @@ function MeetingRoom({
                       {pane === 'drafts' ? (picked ? piece?.drafts : board.wholeDrafts) : null}
                     </div>
                   </section>
-                  {chair && (detail.status === 'live' || (picked && piece?.quick)) ? (
+                  {chair && (detail.status === 'live' || picked) ? (
                     <aside className="room-side">
                       {detail.status === 'live' ? rec.controls : null}
                       {picked ? piece?.quick : null}
+                      {picked ? <VoteCreate meetingId={detail.id} agendaId={picked} onDone={refreshVotes} /> : null}
+                      {liveCards.map((vote) => (
+                        <VoteCard
+                          key={vote.id}
+                          marked
+                          meetingId={detail.id}
+                          vote={vote}
+                          chair={chair}
+                          onDone={refreshVotes}
+                          onParked={() => setRailTick((value) => value + 1)}
+                        />
+                      ))}
+                    </aside>
+                  ) : liveCards.length > 0 ? (
+                    <aside className="room-side vote-desk">
+                      {liveCards.map((vote) => (
+                        <VoteCard
+                          key={vote.id}
+                          marked
+                          meetingId={detail.id}
+                          vote={vote}
+                          chair={chair}
+                          onDone={refreshVotes}
+                          onParked={() => setRailTick((value) => value + 1)}
+                        />
+                      ))}
                     </aside>
                   ) : null}
                 </>
@@ -4735,7 +5095,7 @@ function MeetingRoom({
           </section>
           <section className="room-card">
             <h3>회의 정리</h3>
-            <Minutes meetingId={detail.id} chair={chair} scope="wrap" />
+            <Minutes meetingId={detail.id} chair={chair} scope="wrap" voteTick={voteTick} />
           </section>
           {rec.segments ? <section className="room-card">{rec.segments}</section> : null}
         </div>

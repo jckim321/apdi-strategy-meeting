@@ -1,6 +1,7 @@
 import { activeMember, json, type Env } from '../../server/gate.ts'
 import { asNumber, decisionActual, homeBsc, loadMetrics, seoulYear } from '../../server/bsc.ts'
 import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
+import { closeExpired, seoulStamp } from '../../server/votes.ts'
 
 type NextRow = {
   id: string
@@ -101,6 +102,19 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     minutesMeetingId = minuteRows[0]?.id ?? null
   }
 
+  await closeExpired(context.env, seoulStamp())
+  const waitingVotes = await context.env.DB.prepare(
+    `SELECT meeting_id FROM votes
+     WHERE mode = 'post' AND status = 'open'
+       AND NOT EXISTS (
+         SELECT 1 FROM vote_voters WHERE vote_id = votes.id AND member_email = ?
+       )
+     ORDER BY deadline, created_at`,
+  )
+    .bind(member.email)
+    .all<{ meeting_id: string }>()
+  const waitingRows = waitingVotes.results ?? []
+
   let evaluationsDue = 0
   let evaluationMeetingId: string | null = null
   for (const meeting of await endedMeetings(context.env)) {
@@ -151,6 +165,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     minutes_meeting_id: minutesMeetingId,
     evaluations_due: evaluationsDue,
     evaluation_meeting_id: evaluationMeetingId,
+    votes_waiting: waitingRows.length,
+    votes_meeting_id: waitingRows[0]?.meeting_id ?? null,
     execution,
     quality,
     bsc,

@@ -1609,6 +1609,70 @@ button.execution {
   padding: 12px;
 }
 
+.vote-phone {
+  display: none;
+}
+
+.vote-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.room-stage > .vote-card {
+  margin: 12px 16px 0;
+}
+
+.vote-card h3,
+.vote-card p {
+  margin: 0;
+}
+
+.vote-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vote-card input,
+.vote-card textarea,
+.vote-card select {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+.vote-card label.vote-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+}
+
+.vote-card label.vote-check input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.vote-actions,
+.vote-settle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.vote-settle {
+  flex-direction: column;
+}
+
 .room-stack {
   overflow: visible;
   display: flex;
@@ -1668,6 +1732,17 @@ button.execution {
   .room-side,
   .room-pane {
     overflow: visible;
+  }
+
+  .vote-phone {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vote-desk,
+  .room-side .vote-live {
+    display: none;
   }
 }
 
