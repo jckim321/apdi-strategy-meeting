@@ -51,6 +51,7 @@ type HomeData = {
   evaluation_meeting_id: string | null
   votes_waiting: number
   votes_meeting_id: string | null
+  proposals_unseen: number
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
   bsc?: { perspective: string; score: number | null; metrics: { name: string; rate: number | null }[] }[]
@@ -405,6 +406,7 @@ function CommandHome({
   onCreate,
   onOpen,
   onEval,
+  onBox,
 }: {
   name: string
   chair: boolean
@@ -416,6 +418,7 @@ function CommandHome({
   onCreate: () => void
   onOpen: (id: string, tab: (typeof meetingTabs)[number]) => void
   onEval: (id: string) => void
+  onBox: () => void
 }) {
   const tasks = home
     ? [
@@ -449,6 +452,9 @@ function CommandHome({
               count: home.votes_waiting,
               go: () => (home.votes_meeting_id ? onOpen(home.votes_meeting_id, '안건') : onSection('회의')),
             }
+          : null,
+        home.proposals_unseen > 0
+          ? { label: '안건함 · 새 제안', count: home.proposals_unseen, go: onBox }
           : null,
       ].filter((row) => row != null)
     : []
@@ -688,6 +694,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
   const [focusAgenda, setFocusAgenda] = useState<string | null>(null)
   const [execPerspective, setExecPerspective] = useState<string | null>(null)
   const [createMeeting, setCreateMeeting] = useState(false)
+  const [openBox, setOpenBox] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -801,6 +808,10 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               setEvalFocus(id)
               setSection('회의')
             }}
+            onBox={() => {
+              setOpenBox(true)
+              setSection('회의')
+            }}
           />
         ) : section === '회의' ? (
           <Meetings
@@ -819,6 +830,8 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             }}
             openCreate={createMeeting}
             onCreateOpened={() => setCreateMeeting(false)}
+            openBox={openBox}
+            onBoxOpened={() => setOpenBox(false)}
             onExecution={() => setSection('실행')}
           />
         ) : (
@@ -1534,6 +1547,300 @@ function CalendarBoard({
   )
 }
 
+type ProposalItem = {
+  id: string
+  title: string
+  description: string | null
+  kind: string
+  minutes_est: number
+  proposer_name: string | null
+  status: string
+  likes: number
+  liked: number
+  mine: number
+}
+
+function ProposalBox({ chair }: { chair: boolean }) {
+  const [status, setStatus] = useState<'open' | 'adopted' | 'rejected'>('open')
+  const [rows, setRows] = useState<ProposalItem[]>([])
+  const [threshold, setThreshold] = useState(0)
+  const [thresholdInput, setThresholdInput] = useState('1')
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [kind, setKind] = useState('report')
+  const [minutes, setMinutes] = useState('10')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load(next = status) {
+    const res = await fetch(`/api/proposals?status=${next}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { threshold: number; proposals: ProposalItem[] }
+    setRows(data.proposals)
+    setThreshold(data.threshold)
+    setThresholdInput(String(data.threshold))
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/proposals?status=${status}`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { threshold: number; proposals: ProposalItem[] }) : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setRows(data.proposals)
+          setThreshold(data.threshold)
+          setThresholdInput(String(data.threshold))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [status])
+
+  function begin(item?: ProposalItem) {
+    setAdding(!item)
+    setEditing(item?.id ?? null)
+    setTitle(item?.title ?? '')
+    setDescription(item?.description ?? '')
+    setKind(item?.kind ?? 'report')
+    setMinutes(item ? String(item.minutes_est) : '10')
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const body = JSON.stringify({
+        title,
+        description,
+        kind,
+        minutes_est: Number(minutes),
+      })
+      const res = editing
+        ? await fetch(`/api/proposals/${editing}`, {
+            method: 'PUT',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+        : await fetch('/api/proposals', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+      if (!res.ok) return
+      setAdding(false)
+      setEditing(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggle(item: ProposalItem) {
+    const next = openId === item.id ? null : item.id
+    setOpenId(next)
+    if (!next) return
+    await fetch(`/api/proposals/${item.id}/seen`, { method: 'POST', cache: 'no-store' })
+  }
+
+  async function like(item: ProposalItem) {
+    const res = await fetch(`/api/proposals/${item.id}/like`, { method: 'POST', cache: 'no-store' })
+    if (res.ok) await load()
+  }
+
+  async function remove(item: ProposalItem) {
+    const res = await fetch(`/api/proposals/${item.id}`, { method: 'DELETE', cache: 'no-store' })
+    if (!res.ok) return
+    if (openId === item.id) setOpenId(null)
+    if (editing === item.id) setEditing(null)
+    await load()
+  }
+
+  async function adopt(item: ProposalItem) {
+    setNotice('')
+    const res = await fetch(`/api/proposals/${item.id}/adopt`, { method: 'POST', cache: 'no-store' })
+    if (res.ok) {
+      await load()
+      return
+    }
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    if (data?.error) setNotice(data.error)
+  }
+
+  async function reject(item: ProposalItem) {
+    const res = await fetch(`/api/proposals/${item.id}/reject`, { method: 'POST', cache: 'no-store' })
+    if (res.ok) await load()
+  }
+
+  async function saveThreshold(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch('/api/proposals/threshold', {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: Number(thresholdInput) }),
+      })
+      if (res.ok) await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const form = (
+    <form className="meeting-form" onSubmit={(event) => void save(event)}>
+      <label>
+        제목
+        <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+      </label>
+      <label>
+        설명
+        <textarea value={description} onChange={(event) => setDescription(event.target.value)} />
+      </label>
+      <label>
+        구분
+        <select value={kind} onChange={(event) => setKind(event.target.value)}>
+          <option value="report">보고</option>
+          <option value="discussion">논의</option>
+          <option value="decision">결정</option>
+        </select>
+      </label>
+      <label>
+        예상 시간
+        <input
+          type="number"
+          min={0}
+          step={1}
+          value={minutes}
+          onChange={(event) => setMinutes(event.target.value)}
+          required
+        />
+      </label>
+      <div className="proposal-actions">
+        <button type="submit" className="action" disabled={busy}>
+          저장
+        </button>
+        <button
+          type="button"
+          className="action secondary"
+          onClick={() => {
+            setAdding(false)
+            setEditing(null)
+          }}
+        >
+          취소
+        </button>
+      </div>
+    </form>
+  )
+
+  return (
+    <div className="proposal-box">
+      <div className="tabs">
+        <button type="button" aria-current={status === 'open' ? 'page' : undefined} onClick={() => setStatus('open')}>
+          진행 중
+        </button>
+        <button
+          type="button"
+          aria-current={status === 'adopted' ? 'page' : undefined}
+          onClick={() => setStatus('adopted')}
+        >
+          상정됨
+        </button>
+        <button
+          type="button"
+          aria-current={status === 'rejected' ? 'page' : undefined}
+          onClick={() => setStatus('rejected')}
+        >
+          반려
+        </button>
+      </div>
+      {chair ? (
+        <form className="proposal-threshold" onSubmit={(event) => void saveThreshold(event)}>
+          <label>
+            상정 기준
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={thresholdInput}
+              onChange={(event) => setThresholdInput(event.target.value)}
+              required
+            />
+          </label>
+          <button type="submit" className="action secondary" disabled={busy}>
+            변경
+          </button>
+        </form>
+      ) : null}
+      {notice ? <p>{notice}</p> : null}
+      {status === 'open' && !adding && !editing ? (
+        <div className="proposal-actions">
+          <button type="button" className="action" onClick={() => begin()}>
+            + 안건 제안
+          </button>
+        </div>
+      ) : null}
+      {adding ? form : null}
+      {rows.length === 0 ? <p className="pending">제안이 없습니다</p> : null}
+      <div className="proposal-list">
+        {rows.map((item) => (
+          <article key={item.id} className="proposal-card">
+            <button type="button" className="proposal-open" onClick={() => void toggle(item)}>
+              <strong>{item.title}</strong>
+            </button>
+            <p className="proposal-meta">
+              <span>{item.proposer_name || '—'}</span>
+              <span>{kindLabel[item.kind]}</span>
+              <span className="num">{formatGrouped(item.minutes_est)}분</span>
+              <span className="num">
+                공감 {formatGrouped(item.likes)}/{formatGrouped(threshold)}
+              </span>
+              {item.likes >= threshold ? <span className="proposal-ready">상정 가능</span> : null}
+            </p>
+            {openId === item.id ? <p className="proposal-body">{item.description || ''}</p> : null}
+            {editing === item.id ? form : null}
+            <div className="proposal-actions">
+              {item.status === 'open' && item.mine !== 1 ? (
+                <button type="button" className="action secondary" onClick={() => void like(item)}>
+                  {item.liked === 1 ? '공감 취소' : '공감'}
+                </button>
+              ) : null}
+              {item.status === 'open' && item.mine === 1 && editing !== item.id ? (
+                <button type="button" className="action secondary" onClick={() => begin(item)}>
+                  수정
+                </button>
+              ) : null}
+              {item.status === 'open' && item.mine === 1 ? (
+                <button type="button" className="action secondary" onClick={() => void remove(item)}>
+                  삭제
+                </button>
+              ) : null}
+              {chair && item.status === 'open' ? (
+                <button type="button" className="action" onClick={() => void adopt(item)}>
+                  다음 회의에 상정
+                </button>
+              ) : null}
+              {chair && item.status === 'open' ? (
+                <button type="button" className="action secondary" onClick={() => void reject(item)}>
+                  반려
+                </button>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Meetings({
   role,
   theme,
@@ -1547,6 +1854,8 @@ function Meetings({
   onDetailOpened,
   openCreate,
   onCreateOpened,
+  openBox,
+  onBoxOpened,
   onExecution,
 }: {
   role: string
@@ -1561,6 +1870,8 @@ function Meetings({
   onDetailOpened: () => void
   openCreate: boolean
   onCreateOpened: () => void
+  openBox: boolean
+  onBoxOpened: () => void
   onExecution: () => void
 }) {
   const [list, setList] = useState<MeetingList | null>(null)
@@ -1577,7 +1888,9 @@ function Meetings({
   const [busy, setBusy] = useState(false)
   const createStarted = useRef(false)
   const chair = role === 'chair'
-  const [tab, setTab] = useState<'month' | 'year' | 'list'>(detailId || focusId || openCreate ? 'list' : 'month')
+  const [tab, setTab] = useState<'month' | 'year' | 'list' | 'box'>(
+    detailId || focusId || openCreate ? 'list' : openBox ? 'box' : 'month',
+  )
   const [wantCreate, setWantCreate] = useState(0)
 
   async function loadList() {
@@ -1642,6 +1955,12 @@ function Meetings({
       cancelled = true
     }
   }, [list])
+
+  useEffect(() => {
+    if (!openBox) return
+    setTab('box')
+    onBoxOpened()
+  }, [openBox])
 
   function startCreate() {
     const rounds = [...(list?.upcoming ?? []), ...(list?.past ?? [])].map((meeting) => meeting.round)
@@ -1833,7 +2152,7 @@ function Meetings({
               type="button"
               className="action small"
               onClick={() => {
-                if (tab === 'list') setTab('month')
+                if (tab === 'list' || tab === 'box') setTab('month')
                 setWantCreate((value) => value + 1)
               }}
             >
@@ -1853,8 +2172,11 @@ function Meetings({
         <button type="button" aria-current={tab === 'list' ? 'page' : undefined} onClick={() => setTab('list')}>
           회의 목록
         </button>
+        <button type="button" aria-current={tab === 'box' ? 'page' : undefined} onClick={() => setTab('box')}>
+          안건함
+        </button>
       </div>
-      {tab === 'list' ? null : (
+      {tab === 'month' || tab === 'year' ? (
         <CalendarBoard
           mode={tab}
           chair={chair}
@@ -1868,7 +2190,7 @@ function Meetings({
           }}
           onExecution={onExecution}
         />
-      )}
+      ) : null}
       {tab === 'list' ? (
     <div className="meeting">
       <div className="screen-head">
@@ -1911,6 +2233,7 @@ function Meetings({
       </section>
     </div>
       ) : null}
+      {tab === 'box' ? <ProposalBox chair={chair} /> : null}
     </div>
   )
 }

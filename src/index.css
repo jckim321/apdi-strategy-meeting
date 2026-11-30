@@ -2045,6 +2045,65 @@ button.execution {
   margin-bottom: 16px;
 }
 
+.proposal-box,
+.proposal-list,
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.proposal-list,
+.proposal-card {
+  gap: 12px;
+}
+
+.proposal-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.proposal-open {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.proposal-meta,
+.proposal-body {
+  margin: 0;
+}
+
+.proposal-meta,
+.proposal-actions,
+.proposal-threshold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.proposal-threshold label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proposal-threshold input {
+  width: 6rem;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.proposal-ready {
+  color: var(--accent);
+}
+
 .cal-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 260px;

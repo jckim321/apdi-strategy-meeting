@@ -114,6 +114,15 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     .bind(member.email)
     .all<{ meeting_id: string }>()
   const waitingRows = waitingVotes.results ?? []
+  const unseenProposals = await context.env.DB.prepare(
+    `SELECT COUNT(*) AS count FROM proposals
+     WHERE status = 'open'
+       AND NOT EXISTS (
+         SELECT 1 FROM proposal_seen WHERE proposal_id = proposals.id AND member_email = ?
+       )`,
+  )
+    .bind(member.email)
+    .first<CountRow>()
 
   let evaluationsDue = 0
   let evaluationMeetingId: string | null = null
@@ -167,6 +176,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     evaluation_meeting_id: evaluationMeetingId,
     votes_waiting: waitingRows.length,
     votes_meeting_id: waitingRows[0]?.meeting_id ?? null,
+    proposals_unseen: countOf(unseenProposals?.count),
     execution,
     quality,
     bsc,
