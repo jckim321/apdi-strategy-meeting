@@ -53,6 +53,7 @@ type HomeData = {
   votes_waiting: number
   votes_meeting_id: string | null
   proposals_unseen: number
+  ideas_new?: number
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
   bsc?: {
@@ -487,6 +488,9 @@ function CommandHome({
           : null,
         home.proposals_unseen > 0
           ? { label: '안건함 · 새 제안', count: home.proposals_unseen, go: onBox }
+          : null,
+        chair && (home.ideas_new ?? 0) > 0
+          ? { label: '새 전략 제안', count: home.ideas_new ?? 0, go: () => onSection('전략') }
           : null,
       ].filter((row) => row != null)
     : []
@@ -989,7 +993,10 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             {section === '위원' ? (
               <ChairAdmin />
             ) : section === '참여' ? (
-              <PreCommentsPage />
+              <>
+                <PreCommentsPage />
+                <StrategyIdeas />
+              </>
             ) : section === '실행' ? (
               <ExecutionBoard
                 chair={role === 'chair'}
@@ -1318,6 +1325,232 @@ function PreCommentsPage() {
           )}
         </>
       )}
+    </section>
+  )
+}
+
+const ideaStatusLabel: Record<string, string> = {
+  new: '새 제안',
+  reviewing: '검토 중',
+  adopted: '채택',
+  archived: '보관',
+}
+
+type MemberIdea = {
+  id: string
+  perspective: string
+  title: string
+  content: string
+  author_name: string | null
+  likes: number
+  status: string
+  chair_note: string | null
+  mine: number
+  liked: number
+}
+
+function perspectiveTone(key: string) {
+  return perspectives.find((item) => item.key === key)?.tone ?? ''
+}
+
+function perspectiveName(key: string) {
+  return perspectives.find((item) => item.key === key)?.name ?? key
+}
+
+function StrategyIdeas() {
+  const [rows, setRows] = useState<MemberIdea[]>([])
+  const [open, setOpen] = useState(false)
+  const [perspective, setPerspective] = useState('')
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const [scope, setScope] = useState<'all' | 'mine'>('all')
+  const [filterPerspective, setFilterPerspective] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editPerspective, setEditPerspective] = useState('')
+  const [editTitle, setEditTitle] = useState('')
+  const [editContent, setEditContent] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch('/api/ideas', { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { ideas: MemberIdea[] }
+    setRows(data.ideas)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/ideas', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { ideas: MemberIdea[] }) : null))
+      .then((data) => {
+        if (!cancelled && data) setRows(data.ideas)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!perspective) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/ideas', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ perspective, title, content }),
+      })
+      if (!res.ok) return
+      setTitle('')
+      setContent('')
+      setPerspective('')
+      setOpen(false)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault()
+    if (!editPerspective) return
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/ideas/${id}`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ perspective: editPerspective, title: editTitle, content: editContent }),
+      })
+      if (!res.ok) return
+      setEditing(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(id: string) {
+    const res = await fetch(`/api/ideas/${id}`, { method: 'DELETE', cache: 'no-store' })
+    if (res.ok) await load()
+  }
+
+  async function like(id: string) {
+    const res = await fetch(`/api/ideas/${id}/like`, { method: 'POST', cache: 'no-store' })
+    if (res.ok) await load()
+  }
+
+  const visible = rows.filter(
+    (item) => (scope === 'all' || item.mine === 1) && (!filterPerspective || item.perspective === filterPerspective),
+  )
+
+  return (
+    <section className="idea-page">
+      <h2>전략 제안</h2>
+      <div className="idea-filters">
+        <button type="button" className="action" onClick={() => setOpen((value) => !value)}>
+          + 전략 제안
+        </button>
+        <button
+          type="button"
+          className={scope === 'all' ? 'action' : 'action secondary'}
+          onClick={() => setScope('all')}
+        >
+          전체
+        </button>
+        <button
+          type="button"
+          className={scope === 'mine' ? 'action' : 'action secondary'}
+          onClick={() => setScope('mine')}
+        >
+          내 제안
+        </button>
+      </div>
+      <PerspectiveChips value={filterPerspective} onChange={setFilterPerspective} />
+      {open ? (
+        <form className="meeting-form" onSubmit={(event) => void create(event)}>
+          <PerspectiveChips value={perspective} onChange={setPerspective} />
+          <label>
+            제목
+            <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+          </label>
+          <label>
+            내용
+            <textarea value={content} onChange={(event) => setContent(event.target.value)} required />
+          </label>
+          <button type="submit" className="action" disabled={busy || !perspective}>
+            저장
+          </button>
+        </form>
+      ) : null}
+      <div className="idea-list">
+        {visible.length === 0 ? <p className="empty-note">아직 전략 제안이 없습니다</p> : null}
+        {visible.map((item) =>
+          editing === item.id ? (
+            <form key={item.id} className="meeting-form idea-card" onSubmit={(event) => void save(event, item.id)}>
+              <PerspectiveChips value={editPerspective} onChange={setEditPerspective} />
+              <label>
+                제목
+                <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required />
+              </label>
+              <label>
+                내용
+                <textarea value={editContent} onChange={(event) => setEditContent(event.target.value)} required />
+              </label>
+              <div className="meeting-actions">
+                <button type="submit" className="action" disabled={busy || !editPerspective}>
+                  저장
+                </button>
+                <button type="button" className="action secondary" onClick={() => setEditing(null)}>
+                  취소
+                </button>
+              </div>
+            </form>
+          ) : (
+            <article key={item.id} className="idea-card">
+              <p className="idea-meta">
+                <span className={`perspective-chip is-on ${perspectiveTone(item.perspective)}`}>
+                  {perspectiveName(item.perspective)}
+                </span>
+                <span>{item.author_name ?? '—'}</span>
+                <span>공감 {formatGrouped(item.likes)}</span>
+                <span>{ideaStatusLabel[item.status] ?? item.status}</span>
+              </p>
+              <h3>{item.title}</h3>
+              <p>{item.content}</p>
+              {item.chair_note ? <p className="idea-note">대표 답변 {item.chair_note}</p> : null}
+              <div className="meeting-actions">
+                {item.mine === 1 ? null : (
+                  <button type="button" className="action secondary" onClick={() => void like(item.id)}>
+                    {item.liked === 1 ? '공감 취소' : '공감'}
+                  </button>
+                )}
+                {item.mine === 1 && item.status === 'new' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="action secondary"
+                      onClick={() => {
+                        setEditing(item.id)
+                        setEditPerspective(item.perspective)
+                        setEditTitle(item.title)
+                        setEditContent(item.content)
+                      }}
+                    >
+                      수정
+                    </button>
+                    <button type="button" className="action secondary" onClick={() => void remove(item.id)}>
+                      삭제
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </article>
+          ),
+        )}
+      </div>
     </section>
   )
 }
@@ -7522,6 +7755,152 @@ function StrategyLock({
   )
 }
 
+type ChairIdea = {
+  id: string
+  perspective: string
+  title: string
+  content: string
+  author_name: string | null
+  likes: number
+  status: string
+  chair_note: string | null
+  linked_metric_id: string | null
+  linked_event_id: string | null
+  created_at: string
+}
+
+function StrategyIdeaReview() {
+  const [rows, setRows] = useState<ChairIdea[]>([])
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [dates, setDates] = useState<Record<string, string>>({})
+  const [adopting, setAdopting] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch('/api/strategy/ideas', { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { ideas: ChairIdea[] }
+    setRows(data.ideas)
+    setNotes((current) => {
+      const next = { ...current }
+      for (const item of data.ideas) {
+        if (next[item.id] == null) next[item.id] = item.chair_note ?? ''
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/strategy/ideas', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { ideas: ChairIdea[] }) : null))
+      .then((data) => {
+        if (cancelled || !data) return
+        setRows(data.ideas)
+        setNotes(Object.fromEntries(data.ideas.map((item) => [item.id, item.chair_note ?? ''])))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function act(id: string, status: 'reviewing' | 'adopted' | 'archived', mode?: 'metric' | 'event' | 'record') {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/strategy/ideas/${id}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status,
+          chair_note: notes[id] ?? '',
+          ...(mode ? { mode } : {}),
+          ...(mode === 'event' ? { start_date: dates[id] ?? '' } : {}),
+        }),
+      })
+      if (!res.ok) return
+      setAdopting(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="idea-groups">
+      {perspectives.map((item) => {
+        const ideas = rows
+          .filter((row) => row.perspective === item.key)
+          .sort((left, right) => right.likes - left.likes || left.created_at.localeCompare(right.created_at))
+        return (
+          <section key={item.key} className="idea-card">
+            <h2>{item.name}</h2>
+            {ideas.length === 0 ? <p className="empty-note">제안이 없습니다</p> : null}
+            {ideas.map((idea) => (
+              <article key={idea.id} className="idea-card">
+                <p className="idea-meta">
+                  <span>{idea.author_name ?? '—'}</span>
+                  <span>공감 {formatGrouped(idea.likes)}</span>
+                  <span>{ideaStatusLabel[idea.status] ?? idea.status}</span>
+                  {idea.linked_metric_id ? <span>BSC 지표로 연결됨</span> : null}
+                  {idea.linked_event_id ? <span>로드맵 활동으로 연결됨</span> : null}
+                </p>
+                <h3>{idea.title}</h3>
+                <p>{idea.content}</p>
+                <label>
+                  한 줄 답변
+                  <input
+                    value={notes[idea.id] ?? ''}
+                    onChange={(event) => setNotes((current) => ({ ...current, [idea.id]: event.target.value }))}
+                  />
+                </label>
+                <div className="meeting-actions">
+                  <button type="button" className="action secondary" disabled={busy} onClick={() => void act(idea.id, 'reviewing')}>
+                    검토 중
+                  </button>
+                  <button type="button" className="action secondary" disabled={busy} onClick={() => setAdopting(idea.id)}>
+                    채택
+                  </button>
+                  <button type="button" className="action secondary" disabled={busy} onClick={() => void act(idea.id, 'archived')}>
+                    보관
+                  </button>
+                </div>
+                {adopting === idea.id ? (
+                  <div className="idea-adopt">
+                    <button type="button" className="action" disabled={busy} onClick={() => void act(idea.id, 'adopted', 'metric')}>
+                      BSC 지표로 만들기
+                    </button>
+                    <label>
+                      시작일
+                      <input
+                        type="date"
+                        value={dates[idea.id] ?? ''}
+                        onChange={(event) => setDates((current) => ({ ...current, [idea.id]: event.target.value }))}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="action"
+                      disabled={busy || !dates[idea.id]}
+                      onClick={() => void act(idea.id, 'adopted', 'event')}
+                    >
+                      로드맵 활동으로 만들기
+                    </button>
+                    <button type="button" className="action secondary" disabled={busy} onClick={() => void act(idea.id, 'adopted', 'record')}>
+                      기록만
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            ))}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 function StrategyBoard({
   chair,
   onDecisions,
@@ -7532,7 +7911,7 @@ function StrategyBoard({
   onOpenMeeting: (id: string) => void
 }) {
   const [year, setYear] = useState<number | null>(null)
-  const [face, setFace] = useState<'bsc' | 'roadmap'>('bsc')
+  const [face, setFace] = useState<'bsc' | 'roadmap' | 'ideas'>('bsc')
   const [data, setData] = useState<StrategyData | null>(null)
   const [links, setLinks] = useState<TrackData | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -7787,7 +8166,11 @@ function StrategyBoard({
         <button type="button" aria-current={face === 'roadmap' ? 'page' : undefined} onClick={() => setFace('roadmap')}>
           연간 로드맵
         </button>
+        <button type="button" aria-current={face === 'ideas' ? 'page' : undefined} onClick={() => setFace('ideas')}>
+          위원 제안
+        </button>
       </div>
+      {face === 'ideas' ? <StrategyIdeaReview /> : null}
       {face === 'roadmap' && year != null ? (
         <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} />
       ) : null}

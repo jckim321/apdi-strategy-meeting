@@ -193,8 +193,12 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     quality,
   }
   if (chair) {
+    const newIdeas = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM strategy_ideas WHERE status = 'new'`,
+    ).first<CountRow>()
     return json({
       ...common,
+      ideas_new: countOf(newIdeas?.count),
       bsc: homeBsc(bscRows, autoActual),
       bsc_year: bscYear,
       bsc_has_target: bscRows.some((row) => asNumber(row.target) != null),
