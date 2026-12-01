@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 
-const sections = ['홈', '회의', '실행', '전략'] as const
+const sections = ['홈', '회의', '일정', '실행', '참여'] as const
 
-type Section = (typeof sections)[number] | '위원'
+type Section = (typeof sections)[number] | '위원' | '전략'
 type ThemeName = 'dark' | 'light'
 type Gate = 'loading' | 'denied' | 'ready'
 type JoinView = 'loading' | 'invalid' | 'form' | 'waiting' | 'active' | 'blocked'
@@ -62,6 +62,10 @@ type HomeData = {
   }[]
   bsc_year?: number
   bsc_has_target?: boolean
+  shared_strategy?: {
+    metrics: { name: string; rate: number | null }[]
+    events: { title: string; start_date: string; end_date: string | null; progress: number | null }[]
+  }
 }
 type EvalAgenda = { id: string; title: string }
 type EvalVote = { agenda_id: string; title: string | null; votes: number }
@@ -343,6 +347,14 @@ function HomeIcon() {
 function MeetingIcon() {
   return (
     <Glyph>
+      <path d="M5 7h14v8H8l-3 3z" />
+    </Glyph>
+  )
+}
+
+function CalendarIcon() {
+  return (
+    <Glyph>
       <rect x="4" y="5" width="16" height="15" rx="2" />
       <path d="M8 3.5V7M16 3.5V7M4 10h16" />
     </Glyph>
@@ -358,21 +370,30 @@ function RunIcon() {
   )
 }
 
-function StrategyIcon() {
-  return (
-    <Glyph>
-      <circle cx="12" cy="12" r="7.5" />
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5" />
-    </Glyph>
-  )
-}
-
 function MemberIcon() {
   return (
     <Glyph>
       <circle cx="12" cy="8" r="3" />
       <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+    </Glyph>
+  )
+}
+
+function JoinIcon() {
+  return (
+    <Glyph>
+      <circle cx="9" cy="9" r="3" />
+      <path d="M4 19.5a5 5 0 0 1 10 0" />
+      <path d="M17 8v6M14 11h6" />
+    </Glyph>
+  )
+}
+
+function LockIcon() {
+  return (
+    <Glyph>
+      <rect x="6" y="11" width="12" height="8" rx="1.5" />
+      <path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11" />
     </Glyph>
   )
 }
@@ -397,8 +418,9 @@ function MoonIcon() {
 const sectionIcon: Record<(typeof sections)[number], ReactNode> = {
   홈: <HomeIcon />,
   회의: <MeetingIcon />,
+  일정: <CalendarIcon />,
   실행: <RunIcon />,
-  전략: <StrategyIcon />,
+  참여: <JoinIcon />,
 }
 
 function CommandHome({
@@ -464,6 +486,7 @@ function CommandHome({
           : null,
       ].filter((row) => row != null)
     : []
+  const [menu, setMenu] = useState(false)
   const next = home?.next ?? null
   const count = next ? countdownOf(next.starts_at, now) : null
   const rate =
@@ -486,9 +509,40 @@ function CommandHome({
           <p className="now">{clockLabel(now)}</p>
           <ThemeSwitch theme={theme} onTheme={onTheme} />
           {chair ? (
-            <button type="button" className="avatar" aria-label="위원" onClick={() => onSection('위원')}>
-              {name.slice(0, 2)}
-            </button>
+            <div className="avatar-wrap">
+              <button
+                type="button"
+                className="avatar"
+                aria-label="메뉴"
+                aria-expanded={menu}
+                onClick={() => setMenu((open) => !open)}
+              >
+                {name.slice(0, 2)}
+              </button>
+              {menu ? (
+                <div className="avatar-menu">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(false)
+                      onSection('위원')
+                    }}
+                  >
+                    위원 관리
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(false)
+                      onSection('전략')
+                    }}
+                  >
+                    <LockIcon />
+                    전략
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </div>
@@ -578,6 +632,7 @@ function CommandHome({
               <p className="empty-note">할 일이 없습니다</p>
             )}
           </section>
+          {chair ? (
           <section className="panel span-8">
             <p className="kicker en">BALANCED SCORECARD</p>
             <div className="panel-title">
@@ -661,6 +716,32 @@ function CommandHome({
               <span className="tone-1">재무</span>
             </p>
           </section>
+          ) : home.shared_strategy &&
+            (home.shared_strategy.metrics.length > 0 || home.shared_strategy.events.length > 0) ? (
+          <section className="panel span-8">
+            <h2>공유된 전략</h2>
+            <ul className="shared-list">
+              {home.shared_strategy.metrics.map((metric, index) => (
+                <li key={`${metric.name}-${index}`}>
+                  <span>{metric.name}</span>
+                  <b className="num">{metric.rate == null ? '—' : `${formatGrouped(metric.rate)}%`}</b>
+                </li>
+              ))}
+              {home.shared_strategy.events.map((item, index) => (
+                <li key={`${item.title}-${item.start_date}-${index}`}>
+                  <span>{item.title}</span>
+                  <b>
+                    {item.end_date && item.end_date !== item.start_date
+                      ? `${item.start_date} ~ ${item.end_date}`
+                      : item.start_date}
+                    {' · '}
+                    {item.progress == null ? '—' : `${formatGrouped(item.progress)}%`}
+                  </b>
+                </li>
+              ))}
+            </ul>
+          </section>
+          ) : null}
           <section className="panel span-4">
             <p className="kicker en">EXECUTION</p>
             {home.execution || home.quality.length ? (
@@ -803,19 +884,28 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               onClick={() => setSection(item)}
             >
               {sectionIcon[item]}
-              <span>{item === '회의' ? '일정' : item}</span>
+              <span>{item}</span>
             </button>
           ))}
           {role === 'chair' ? (
-            <button
-              type="button"
-              className="nav-foot"
-              aria-current={section === '위원' ? 'page' : undefined}
-              onClick={() => setSection('위원')}
-            >
-              <MemberIcon />
-              <span>위원</span>
-            </button>
+            <div className="nav-extra">
+              <button
+                type="button"
+                aria-current={section === '위원' ? 'page' : undefined}
+                onClick={() => setSection('위원')}
+              >
+                <MemberIcon />
+                <span>위원 관리</span>
+              </button>
+              <button
+                type="button"
+                aria-current={section === '전략' ? 'page' : undefined}
+                onClick={() => setSection('전략')}
+              >
+                <LockIcon />
+                <span>전략</span>
+              </button>
+            </div>
           ) : null}
         </div>
       </nav>
@@ -848,49 +938,52 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               setSection('회의')
             }}
           />
-        ) : section === '회의' ? (
+        ) : section === '회의' || section === '일정' ? (
           <Meetings
+            key={section}
+            surface={section === '일정' ? 'calendar' : 'meetings'}
             role={role}
             theme={theme}
             onTheme={onTheme}
-            focusId={evalFocus}
+            focusId={section === '회의' ? evalFocus : null}
             onFocusOpened={() => setEvalFocus(null)}
-            detailId={detailId}
-            detailTab={detailTab}
-            focusAgenda={focusAgenda}
+            detailId={section === '회의' ? detailId : null}
+            detailTab={section === '회의' ? detailTab : null}
+            focusAgenda={section === '회의' ? focusAgenda : null}
             onFocusUsed={() => setFocusAgenda(null)}
             onDetailOpened={() => {
               setDetailId(null)
               setDetailTab(null)
             }}
-            openCreate={createMeeting}
+            openCreate={section === '회의' ? createMeeting : false}
             onCreateOpened={() => setCreateMeeting(false)}
-            openBox={openBox}
+            openBox={section === '회의' ? openBox : false}
             onBoxOpened={() => setOpenBox(false)}
             onExecution={() => setSection('실행')}
+          />
+        ) : section === '전략' && role === 'chair' ? (
+          <StrategyLock
+            theme={theme}
+            onTheme={onTheme}
+            onDecisions={(key) => {
+              setExecPerspective(key)
+              setSection('실행')
+            }}
+            onOpenMeeting={(id) => {
+              setFocusAgenda(null)
+              setDetailTab('안건')
+              setDetailId(id)
+              setSection('회의')
+            }}
           />
         ) : (
           <>
             <div className="screen-head">
-              <h1>{section}</h1>
+              <h1>{section === '위원' ? '위원 관리' : section}</h1>
               <ThemeSwitch theme={theme} onTheme={onTheme} />
             </div>
             {section === '위원' ? (
               <ChairAdmin />
-            ) : section === '전략' ? (
-              <StrategyBoard
-                chair={role === 'chair'}
-                onDecisions={(key) => {
-                  setExecPerspective(key)
-                  setSection('실행')
-                }}
-                onOpenMeeting={(id) => {
-                  setFocusAgenda(null)
-                  setDetailTab('안건')
-                  setDetailId(id)
-                  setSection('회의')
-                }}
-              />
             ) : section === '실행' ? (
               <ExecutionBoard
                 chair={role === 'chair'}
@@ -1059,6 +1152,7 @@ type ScheduleEvent = {
   repeat_yearly: number
   perspective: string | null
   progress: number | null
+  shared?: number
 }
 
 function monthCells(year: number, month: number) {
@@ -1877,6 +1971,7 @@ function ProposalBox({ chair }: { chair: boolean }) {
 }
 
 function Meetings({
+  surface,
   role,
   theme,
   onTheme,
@@ -1893,6 +1988,7 @@ function Meetings({
   onBoxOpened,
   onExecution,
 }: {
+  surface: 'meetings' | 'calendar'
   role: string
   theme: ThemeName
   onTheme: (theme: ThemeName) => void
@@ -1924,7 +2020,7 @@ function Meetings({
   const createStarted = useRef(false)
   const chair = role === 'chair'
   const [tab, setTab] = useState<'month' | 'year' | 'list' | 'box'>(
-    detailId || focusId || openCreate ? 'list' : openBox ? 'box' : 'month',
+    surface === 'calendar' ? 'month' : detailId || focusId || openCreate ? 'list' : openBox ? 'box' : 'list',
   )
   const [wantCreate, setWantCreate] = useState(0)
 
@@ -2178,6 +2274,71 @@ function Meetings({
     )
   }
 
+  if (surface === 'meetings') {
+    return (
+      <div className="schedule">
+        <div className="tabs cal-tabs">
+          <button type="button" aria-current={tab === 'list' ? 'page' : undefined} onClick={() => setTab('list')}>
+            회의 목록
+          </button>
+          <button type="button" aria-current={tab === 'box' ? 'page' : undefined} onClick={() => setTab('box')}>
+            안건함
+          </button>
+        </div>
+        {tab === 'box' ? (
+          <>
+            <div className="screen-head">
+              <h1>안건함</h1>
+              <ThemeSwitch theme={theme} onTheme={onTheme} />
+            </div>
+            <ProposalBox chair={chair} />
+          </>
+        ) : (
+          <div className="meeting">
+            <div className="screen-head">
+              <h1>회의</h1>
+              <div className="screen-tools">
+                {chair ? (
+                  <button type="button" className="action small" onClick={startCreate}>
+                    + 새 회의
+                  </button>
+                ) : null}
+                <ThemeSwitch theme={theme} onTheme={onTheme} />
+              </div>
+            </div>
+            <section>
+              <h2>다가오는 회의</h2>
+              {list && list.upcoming.length === 0 ? <p className="pending">예정된 회의가 없습니다</p> : null}
+              <MeetingRows
+                meetings={list?.upcoming ?? []}
+                total={list?.total ?? 0}
+                counts={agendaCounts}
+                onOpen={(id) => {
+                  onFocusUsed()
+                  setFace('workspace')
+                  void loadDetail(id)
+                }}
+              />
+            </section>
+            <section>
+              <h2>지난 회의</h2>
+              <MeetingRows
+                meetings={list?.past ?? []}
+                total={list?.total ?? 0}
+                counts={agendaCounts}
+                onOpen={(id) => {
+                  onFocusUsed()
+                  setFace('workspace')
+                  void loadDetail(id)
+                }}
+              />
+            </section>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="schedule">
       <div className="screen-head">
@@ -2187,15 +2348,12 @@ function Meetings({
             <button
               type="button"
               className="action small"
-              onClick={() => {
-                if (tab === 'list' || tab === 'box') setTab('month')
-                setWantCreate((value) => value + 1)
-              }}
+              onClick={() => setWantCreate((value) => value + 1)}
             >
               + 일정 추가
             </button>
           ) : null}
-          {tab === 'list' ? null : <ThemeSwitch theme={theme} onTheme={onTheme} />}
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
         </div>
       </div>
       <div className="tabs cal-tabs">
@@ -2205,71 +2363,20 @@ function Meetings({
         <button type="button" aria-current={tab === 'year' ? 'page' : undefined} onClick={() => setTab('year')}>
           연간
         </button>
-        <button type="button" aria-current={tab === 'list' ? 'page' : undefined} onClick={() => setTab('list')}>
-          회의 목록
-        </button>
-        <button type="button" aria-current={tab === 'box' ? 'page' : undefined} onClick={() => setTab('box')}>
-          안건함
-        </button>
       </div>
-      {tab === 'month' || tab === 'year' ? (
-        <CalendarBoard
-          mode={tab}
-          chair={chair}
-          wantCreate={wantCreate}
-          meetings={[...(list?.upcoming ?? []), ...(list?.past ?? [])]}
-          onMode={setTab}
-          onOpenMeeting={(id) => {
-            onFocusUsed()
-            setFace('workspace')
-            void loadDetail(id)
-          }}
-          onExecution={onExecution}
-        />
-      ) : null}
-      {tab === 'list' ? (
-    <div className="meeting">
-      <div className="screen-head">
-        <h1>회의</h1>
-        <div className="screen-tools">
-          {chair ? (
-            <button type="button" className="action small" onClick={startCreate}>
-              + 새 회의
-            </button>
-          ) : null}
-          <ThemeSwitch theme={theme} onTheme={onTheme} />
-        </div>
-      </div>
-      <section>
-        <h2>다가오는 회의</h2>
-        {list && list.upcoming.length === 0 ? <p className="pending">예정된 회의가 없습니다</p> : null}
-        <MeetingRows
-          meetings={list?.upcoming ?? []}
-          total={list?.total ?? 0}
-          counts={agendaCounts}
-          onOpen={(id) => {
-            onFocusUsed()
-            setFace('workspace')
-            void loadDetail(id)
-          }}
-        />
-      </section>
-      <section>
-        <h2>지난 회의</h2>
-        <MeetingRows
-          meetings={list?.past ?? []}
-          total={list?.total ?? 0}
-          counts={agendaCounts}
-          onOpen={(id) => {
-            onFocusUsed()
-            setFace('workspace')
-            void loadDetail(id)
-          }}
-        />
-      </section>
-    </div>
-      ) : null}
-      {tab === 'box' ? <ProposalBox chair={chair} /> : null}
+      <CalendarBoard
+        mode={tab === 'year' ? 'year' : 'month'}
+        chair={chair}
+        wantCreate={wantCreate}
+        meetings={[...(list?.upcoming ?? []), ...(list?.past ?? [])]}
+        onMode={setTab}
+        onOpenMeeting={(id) => {
+          onFocusUsed()
+          setFace('workspace')
+          void loadDetail(id)
+        }}
+        onExecution={onExecution}
+      />
     </div>
   )
 }
@@ -5850,6 +5957,7 @@ type StrategyMetric = {
   show_amount?: number
   target?: number | null
   actual?: number | null
+  shared?: number
 }
 
 type StrategyData = {
@@ -6024,6 +6132,25 @@ function Roadmap({
             <p>장소 {pickedEvent.location || '—'}</p>
             <p>메모 {pickedEvent.memo || '—'}</p>
             <p className="num">진행률 {pickedEvent.progress == null ? '—' : `${formatGrouped(pickedEvent.progress)}%`}</p>
+            <label className="share-switch">
+              <input
+                type="checkbox"
+                checked={pickedEvent.shared === 1}
+                onChange={() => {
+                  const next = pickedEvent.shared === 1 ? 0 : 1
+                  void fetch(`/api/strategy/events/${pickedEvent.id}`, {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ shared: next }),
+                  }).then((res) => {
+                    if (!res.ok) return
+                    setEvents((rows) => rows.map((row) => (row.id === pickedEvent.id ? { ...row, shared: next } : row)))
+                  })
+                }}
+              />
+              위원에게 공유
+            </label>
             <button
               type="button"
               className="bsc-decision-link"
@@ -6088,6 +6215,123 @@ function ActualQuick({ metric, onSaved }: { metric: StrategyMetric; onSaved: () 
         저장
       </button>
     </form>
+  )
+}
+
+function StrategyLock({
+  theme,
+  onTheme,
+  onDecisions,
+  onOpenMeeting,
+}: {
+  theme: ThemeName
+  onTheme: (theme: ThemeName) => void
+  onDecisions: (perspective: string) => void
+  onOpenMeeting: (id: string) => void
+}) {
+  const [status, setStatus] = useState<'loading' | 'closed' | 'pin' | 'open'>('loading')
+  const [pin, setPin] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/strategy/lock', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { configured: boolean; open: boolean; retry_at: number | null }) : null))
+      .then((body) => {
+        if (cancelled) return
+        if (!body) {
+          setStatus('closed')
+          return
+        }
+        if (!body.configured) {
+          setMessage('관리자 PIN이 설정되지 않았습니다')
+          setStatus('closed')
+          return
+        }
+        if (body.open) {
+          setStatus('open')
+          return
+        }
+        setMessage(body.retry_at && body.retry_at > Date.now() ? '10분 동안 다시 시도할 수 없습니다' : '')
+        setStatus('pin')
+      })
+      .catch(() => {
+        if (!cancelled) setStatus('closed')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch('/api/strategy/unlock', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      })
+      if (res.ok) {
+        setPin('')
+        setMessage('')
+        setStatus('open')
+        return
+      }
+      const body = (await res.json().catch(() => null)) as { error?: string } | null
+      setMessage(body?.error || 'PIN이 올바르지 않습니다')
+      setPin('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function lock() {
+    await fetch('/api/strategy/lock', { method: 'POST', cache: 'no-store' })
+    setPin('')
+    setMessage('')
+    setStatus('pin')
+  }
+
+  return (
+    <>
+      <div className="screen-head">
+        <h1>전략</h1>
+        <div className="screen-tools">
+          {status === 'open' ? (
+            <button type="button" className="action secondary" onClick={() => void lock()}>
+              잠그기
+            </button>
+          ) : null}
+          <ThemeSwitch theme={theme} onTheme={onTheme} />
+        </div>
+      </div>
+      {status === 'open' ? (
+        <StrategyBoard chair onDecisions={onDecisions} onOpenMeeting={onOpenMeeting} />
+      ) : status === 'pin' ? (
+        <form className="pin-gate" onSubmit={(event) => void submit(event)}>
+          <label>
+            PIN
+            <input
+              value={pin}
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={4}
+              aria-label="PIN"
+              onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+            />
+          </label>
+          <button type="submit" className="action" disabled={busy || pin.length !== 4}>
+            확인
+          </button>
+          {message ? <p>{message}</p> : null}
+        </form>
+      ) : status === 'closed' ? (
+        <p className="pending">{message || '관리자 PIN이 설정되지 않았습니다'}</p>
+      ) : null}
+    </>
   )
 }
 
@@ -6436,6 +6680,26 @@ function StrategyBoard({
                     ) : null}
                     {chair && !auto && editing !== metric.id && 'target' in metric ? (
                       <ActualQuick key={`${metric.id}-${metric.actual ?? ''}`} metric={metric} onSaved={reload} />
+                    ) : null}
+                    {chair ? (
+                      <label className="share-switch">
+                        <input
+                          type="checkbox"
+                          checked={metric.shared === 1}
+                          onChange={() => {
+                            const next = metric.shared === 1 ? 0 : 1
+                            void fetch(`/api/strategy/${metric.id}/share`, {
+                              method: 'POST',
+                              cache: 'no-store',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ shared: next }),
+                            }).then((res) => {
+                              if (res.ok) void reload()
+                            })
+                          }}
+                        />
+                        위원에게 공유
+                      </label>
                     ) : null}
                     {chair && editing !== metric.id ? (
                       <div className="meeting-actions">

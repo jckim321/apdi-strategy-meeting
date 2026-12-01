@@ -14,6 +14,7 @@ type EventRow = {
   repeat_yearly: number
   perspective: string | null
   progress: number | null
+  shared: number
   created_by: string
   created_at: string
 }
@@ -87,7 +88,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   if (!member) return json(null, 403)
   const rows = await context.env.DB.prepare(
     `SELECT id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress,
-            created_by, created_at
+            shared, created_by, created_at
      FROM events
      ORDER BY start_date, rowid`,
   ).all<EventRow>()
@@ -103,6 +104,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
       repeat_yearly: Number(row.repeat_yearly),
       perspective: row.perspective,
       progress: row.progress == null ? null : Number(row.progress),
+      ...(member.role === 'chair' ? { shared: Number(row.shared) === 1 ? 1 : 0 } : {}),
       created_by: row.created_by,
       created_at: row.created_at,
     })),

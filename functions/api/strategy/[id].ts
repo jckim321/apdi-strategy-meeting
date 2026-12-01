@@ -1,4 +1,5 @@
-import { json, requireChair, type Env } from '../../../server/gate.ts'
+import { json, type Env } from '../../../server/gate.ts'
+import { requireStrategy } from '../../../server/strategyLock.ts'
 import { isPerspective } from '../../../server/bsc.ts'
 
 function metricId(params: { id?: string | string[] }) {
@@ -28,7 +29,7 @@ export const onRequestPut = async (context: {
   env: Env
   params: { id?: string | string[] }
 }): Promise<Response> => {
-  const chair = await requireChair(context.env, context.request)
+  const chair = await requireStrategy(context.env, context.request)
   if (chair instanceof Response) return chair
   const id = metricId(context.params)
   if (!id) return json(null, 400)
@@ -79,7 +80,7 @@ export const onRequestDelete = async (context: {
   env: Env
   params: { id?: string | string[] }
 }): Promise<Response> => {
-  const chair = await requireChair(context.env, context.request)
+  const chair = await requireStrategy(context.env, context.request)
   if (chair instanceof Response) return chair
   const id = metricId(context.params)
   if (!id) return json(null, 400)

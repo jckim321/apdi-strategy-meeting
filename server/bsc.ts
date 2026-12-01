@@ -16,6 +16,7 @@ export type MetricRow = {
   why: string | null
   auto_key: string | null
   sort_no: number
+  shared?: number
 }
 
 export function seoulYear(now = new Date()) {
@@ -56,7 +57,7 @@ export async function decisionActual(env: Env) {
 
 export async function loadMetrics(env: Env, year: number) {
   const rows = await env.DB.prepare(
-    `SELECT id, year, perspective, name, unit, target, actual, show_amount, why, auto_key, sort_no
+    `SELECT id, year, perspective, name, unit, target, actual, show_amount, why, auto_key, sort_no, shared
      FROM bsc_metrics
      WHERE year = ?
      ORDER BY sort_no, rowid`,
@@ -106,6 +107,7 @@ export function viewMetric(row: MetricRow, chair: boolean, autoActual: number | 
     sort_no: Number(row.sort_no),
     rate: achievement(actual, target),
     waiting: target != null && actual == null ? 1 : 0,
+    shared: Number(row.shared) === 1 ? 1 : 0,
   }
   if (!chair && !shown) return base
   return {

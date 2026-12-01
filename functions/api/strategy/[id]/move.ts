@@ -1,4 +1,5 @@
-import { json, requireChair, type Env } from '../../../../server/gate.ts'
+import { json, type Env } from '../../../../server/gate.ts'
+import { requireStrategy } from '../../../../server/strategyLock.ts'
 
 function param(params: Record<string, string | string[] | undefined>, key: string) {
   const value = params[key]
@@ -11,7 +12,7 @@ export const onRequestPost = async (context: {
   env: Env
   params: { id?: string | string[] }
 }): Promise<Response> => {
-  const chair = await requireChair(context.env, context.request)
+  const chair = await requireStrategy(context.env, context.request)
   if (chair instanceof Response) return chair
   const id = param(context.params, 'id')
   if (!id) return json(null, 400)

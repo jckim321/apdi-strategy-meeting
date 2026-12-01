@@ -1,4 +1,5 @@
-import { json, requireChair, type Env } from '../../../server/gate.ts'
+import { json, type Env } from '../../../server/gate.ts'
+import { requireStrategy } from '../../../server/strategyLock.ts'
 
 function readYear(value: unknown) {
   const year = typeof value === 'number' ? value : Number(value)
@@ -7,7 +8,7 @@ function readYear(value: unknown) {
 }
 
 export const onRequestPut = async (context: { request: Request; env: Env }): Promise<Response> => {
-  const chair = await requireChair(context.env, context.request)
+  const chair = await requireStrategy(context.env, context.request)
   if (chair instanceof Response) return chair
   try {
     const body = await context.request.json()

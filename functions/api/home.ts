@@ -1,5 +1,5 @@
 import { activeMember, json, type Env } from '../../server/gate.ts'
-import { activeBscYear, asNumber, decisionActual, homeBsc, loadMetrics } from '../../server/bsc.ts'
+import { achievement, activeBscYear, asNumber, decisionActual, homeBsc, loadMetrics } from '../../server/bsc.ts'
 import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
 import { closeExpired, seoulStamp } from '../../server/votes.ts'
 
@@ -163,10 +163,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
 
   const bscYear = await activeBscYear(context.env)
   const bscRows = await loadMetrics(context.env, bscYear)
-  const bsc = homeBsc(bscRows, await decisionActual(context.env))
-  const bscHasTarget = bscRows.some((row) => asNumber(row.target) != null)
-
-  return json({
+  const autoActual = await decisionActual(context.env)
+  const common = {
     next,
     pending_members: pendingMembers,
     actions_due: countOf(actions?.count),
@@ -179,9 +177,34 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     proposals_unseen: countOf(unseenProposals?.count),
     execution,
     quality,
-    bsc,
-    bsc_year: bscYear,
-    bsc_has_target: bscHasTarget,
+  }
+  if (chair) {
+    return json({
+      ...common,
+      bsc: homeBsc(bscRows, autoActual),
+      bsc_year: bscYear,
+      bsc_has_target: bscRows.some((row) => asNumber(row.target) != null),
+    })
+  }
+  const sharedEvents = await context.env.DB.prepare(
+    `SELECT title, start_date, end_date, progress FROM events WHERE shared = 1 ORDER BY start_date, rowid`,
+  ).all<{ title: string; start_date: string; end_date: string | null; progress: number | null }>()
+  return json({
+    ...common,
+    shared_strategy: {
+      metrics: bscRows
+        .filter((row) => Number(row.shared) === 1)
+        .map((row) => {
+          const actual = row.auto_key === 'decision_rate' ? autoActual : asNumber(row.actual)
+          return { name: row.name, rate: achievement(actual, asNumber(row.target)) }
+        }),
+      events: (sharedEvents.results ?? []).map((row) => ({
+        title: row.title,
+        start_date: row.start_date,
+        end_date: row.end_date,
+        progress: row.progress == null ? null : Number(row.progress),
+      })),
+    },
   })
 }
 

@@ -150,8 +150,12 @@ li,
   color: var(--accent);
 }
 
-.nav-foot {
+.nav-extra {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
 }
 
 .nav svg,
@@ -439,6 +443,87 @@ li,
 
 .head-tools .avatar {
   display: none;
+}
+
+.avatar-wrap {
+  position: relative;
+}
+
+.avatar-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 148px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.avatar-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.avatar-menu svg {
+  width: 18px;
+  height: 18px;
+}
+
+.share-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.share-switch input {
+  width: auto;
+  margin: 0;
+}
+
+.pin-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 280px;
+}
+
+.pin-gate input {
+  width: 8rem;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  letter-spacing: 0.3em;
+}
+
+.shared-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shared-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .action.small {
@@ -1825,7 +1910,7 @@ button.execution {
     min-height: 44px;
   }
 
-  .nav-list button.nav-foot {
+  .nav-extra {
     display: none;
   }
 

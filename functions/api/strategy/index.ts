@@ -1,4 +1,5 @@
-import { activeMember, json, requireChair, type Env } from '../../../server/gate.ts'
+import { json, type Env } from '../../../server/gate.ts'
+import { requireStrategy } from '../../../server/strategyLock.ts'
 import {
   activeBscYear,
   decisionActual,
@@ -57,11 +58,11 @@ async function readMetric(request: Request) {
 }
 
 export const onRequestGet = async (context: { request: Request; env: Env }): Promise<Response> => {
-  const member = await activeMember(context.env, context.request)
-  if (!member) return json(null, 403)
+  const member = await requireStrategy(context.env, context.request)
+  if (member instanceof Response) return member
   const year = readYear(context.request.url)
   if (year == null) return json(null, 400)
-  const chair = member.role === 'chair'
+  const chair = true
   const autoActual = await decisionActual(context.env)
   const rows = await loadMetrics(context.env, year)
   return json({
@@ -74,7 +75,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
 }
 
 export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> => {
-  const chair = await requireChair(context.env, context.request)
+  const chair = await requireStrategy(context.env, context.request)
   if (chair instanceof Response) return chair
   const input = await readMetric(context.request)
   if (!input) return json(null, 400)
