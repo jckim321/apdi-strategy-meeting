@@ -5506,6 +5506,183 @@ function VoteLog({ meetingId, agendaId, tick }: { meetingId: string; agendaId: s
   )
 }
 
+type SpeakQueueItem = { id: string; name: string | null; created_at: string; mine: number }
+type SpeakData = {
+  limit_sec: number | null
+  can_request: number
+  speaking: { id: string; name: string | null; started_at: string } | null
+  queue: SpeakQueueItem[]
+  mine: { id: string; place: number } | null
+}
+
+function stampSeconds(stamp: string, now: number) {
+  const parsed = Date.parse(stamp.includes('T') ? stamp : `${stamp.replace(' ', 'T')}Z`)
+  if (Number.isNaN(parsed)) return 0
+  return Math.max(0, Math.floor((now - parsed) / 1000))
+}
+
+function SpeakButton({
+  meetingId,
+  data,
+  onDone,
+}: {
+  meetingId: string
+  data: SpeakData
+  onDone: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  async function send(method: 'POST' | 'DELETE') {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/speak`, { method, cache: 'no-store' })
+      if (res.ok) onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (data.mine) {
+    return (
+      <div className="speak-member">
+        <button type="button" className="action secondary" disabled={busy} onClick={() => void send('DELETE')}>
+          요청 취소
+        </button>
+        <p>대기 {formatGrouped(data.mine.place)}번째</p>
+      </div>
+    )
+  }
+  if (!data.can_request) return null
+  return (
+    <button type="button" className="action speak-member" disabled={busy} onClick={() => void send('POST')}>
+      ✋ 발언 요청
+    </button>
+  )
+}
+
+function SpeakQueue({
+  meetingId,
+  data,
+  now,
+  onDone,
+}: {
+  meetingId: string
+  data: SpeakData
+  now: number
+  onDone: () => void
+}) {
+  const [minutes, setMinutes] = useState(data.limit_sec ? String(Math.round(data.limit_sec / 60)) : '')
+  const [busy, setBusy] = useState(false)
+
+  async function act(id: string, action: 'start' | 'done' | 'skip') {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/speak/${id}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      })
+      if (res.ok) onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveLimit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/speak/limit`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes: minutes.trim() === '' ? null : Number(minutes) }),
+      })
+      if (res.ok) onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const speaking = data.speaking
+
+  return (
+    <div className="speak-queue">
+      <p className="minute-label">발언 대기열</p>
+      {data.queue.length === 0 ? <p className="empty-note">대기 중인 발언이 없습니다</p> : null}
+      {data.queue.map((item) => (
+        <div key={item.id}>
+          <p>
+            {item.name ?? '—'} · <span className="num">{shortClock(stampSeconds(item.created_at, now))}</span>
+          </p>
+          <div className="meeting-actions">
+            <button type="button" className="action" disabled={busy} onClick={() => void act(item.id, 'start')}>
+              발언 시작
+            </button>
+            <button type="button" className="action secondary" disabled={busy} onClick={() => void act(item.id, 'skip')}>
+              건너뛰기
+            </button>
+          </div>
+        </div>
+      ))}
+      {speaking ? (
+        <button type="button" className="action" disabled={busy} onClick={() => void act(speaking.id, 'done')}>
+          완료
+        </button>
+      ) : null}
+      <form className="meeting-form" onSubmit={(event) => void saveLimit(event)}>
+        <label>
+          1인당 발언 시간(분)
+          <input
+            aria-label="1인당 발언 시간"
+            type="number"
+            min={1}
+            step={1}
+            value={minutes}
+            placeholder="제한 없음"
+            onChange={(event) => setMinutes(event.target.value)}
+          />
+        </label>
+        <div className="meeting-actions">
+          <button type="submit" className="action secondary" disabled={busy}>
+            저장
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function SpeakLog({ meetingId }: { meetingId: string }) {
+  const [rows, setRows] = useState<{ name: string | null; count: number; seconds: number }[] | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/speak-log`, { cache: 'no-store' })
+      .then(async (res) =>
+        res.ok ? ((await res.json()) as { members: { name: string | null; count: number; seconds: number }[] }) : null,
+      )
+      .then((data) => {
+        if (!cancelled) setRows(data?.members ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setRows([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+  return (
+    <section className="room-card">
+      <h3>발언 기록</h3>
+      {!rows || rows.length === 0 ? <p className="empty-note">아직 데이터가 없습니다</p> : null}
+      {rows?.map((row) => (
+        <p key={row.name ?? '—'}>
+          {row.name ?? '—'} · {formatGrouped(row.count)}회 · <span className="num">{shortClock(row.seconds)}</span>
+        </p>
+      ))}
+    </section>
+  )
+}
+
 function MeetingRoom({
   detail,
   chair,
@@ -5544,6 +5721,9 @@ function MeetingRoom({
   const [railTick, setRailTick] = useState(0)
   const [votes, setVotes] = useState<VoteItem[]>([])
   const [voteTick, setVoteTick] = useState(0)
+  const [speak, setSpeak] = useState<SpeakData | null>(null)
+  const [speakTick, setSpeakTick] = useState(0)
+  const [speakNow, setSpeakNow] = useState(() => Date.now())
   const pickedTouched = useRef(false)
   const ordered = [...rail].sort((a, b) => a.order_no - b.order_no)
   const active = ordered.filter((item) => item.status !== 'parked')
@@ -5647,9 +5827,55 @@ function MeetingRoom({
   const liveCards = votes.filter((vote) => vote.mode === 'live' && (vote.status === 'open' || !vote.outcome))
   const postCards = votes.filter((vote) => vote.mode === 'post' && (vote.status === 'open' || !vote.outcome))
   const refreshVotes = () => setVoteTick((value) => value + 1)
+  const refreshSpeak = () => setSpeakTick((value) => value + 1)
+  const spoken = speak?.speaking ?? null
+  const spokenFor = spoken ? stampSeconds(spoken.started_at, speakNow) : 0
+  const speakOver = speak?.limit_sec != null && spokenFor > speak.limit_sec
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      fetch(`/api/meetings/${detail.id}/speak`, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? ((await res.json()) as SpeakData) : null))
+        .then((data) => {
+          if (!cancelled && data) {
+            setSpeak(data)
+            setSpeakNow(Date.now())
+          }
+        })
+        .catch(() => {})
+    }
+    load()
+    if (detail.status !== 'live') {
+      return () => {
+        cancelled = true
+      }
+    }
+    const timer = window.setInterval(load, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [detail.id, detail.status, speakTick])
+
+  useEffect(() => {
+    if (!spoken) return
+    const timer = window.setInterval(() => setSpeakNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [spoken?.id])
 
   return (
     <div className="room">
+      {spoken ? (
+        <p className={speakOver ? 'speak-banner is-over' : 'speak-banner'}>
+          지금 발언: {spoken.name ?? '—'} · <span className="num">{shortClock(spokenFor)}</span>
+        </p>
+      ) : null}
+      {!chair && detail.status === 'live' && speak && (speak.can_request || speak.mine) ? (
+        <div className="speak-phone">
+          <SpeakButton meetingId={detail.id} data={speak} onDone={refreshSpeak} />
+        </div>
+      ) : null}
       {liveCards.length > 0 ? (
         <div className="vote-phone">
           {liveCards.map((vote) => (
@@ -5850,6 +6076,9 @@ function MeetingRoom({
                   {chair && (detail.status === 'live' || (picked && !reviewing)) ? (
                     <aside className="room-side">
                       {detail.status === 'live' ? rec.controls : null}
+                      {detail.status === 'live' && speak ? (
+                        <SpeakQueue meetingId={detail.id} data={speak} now={speakNow} onDone={refreshSpeak} />
+                      ) : null}
                       {picked && !reviewing ? piece?.quick : null}
                       {picked && !reviewing ? <VoteCreate meetingId={detail.id} agendaId={picked} onDone={refreshVotes} /> : null}
                       {liveCards.map((vote) => (
@@ -5864,8 +6093,11 @@ function MeetingRoom({
                         />
                       ))}
                     </aside>
-                  ) : liveCards.length > 0 ? (
+                  ) : (detail.status === 'live' && speak && (speak.can_request || speak.mine)) || liveCards.length > 0 ? (
                     <aside className="room-side vote-desk">
+                      {detail.status === 'live' && speak ? (
+                        <SpeakButton meetingId={detail.id} data={speak} onDone={refreshSpeak} />
+                      ) : null}
                       {liveCards.map((vote) => (
                         <VoteCard
                           key={vote.id}
@@ -5922,6 +6154,7 @@ function MeetingRoom({
             <Minutes meetingId={detail.id} chair={chair} scope="wrap" voteTick={voteTick} />
           </section>
           {rec.segments ? <section className="room-card">{rec.segments}</section> : null}
+          {chair && detail.status === 'ended' ? <SpeakLog meetingId={detail.id} /> : null}
         </div>
       ) : null}
       {face === 'eval' ? (

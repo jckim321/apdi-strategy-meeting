@@ -13,6 +13,7 @@ type CommentRow = {
   status: string
   answer: string | null
 }
+type SpeakRow = { agenda_id: string; name: string | null; started_at: string }
 type MemberName = { email: string; name: string }
 type DraftRow = {
   id: string
@@ -107,12 +108,21 @@ export const onRequestPost = async (context: {
   )
     .bind(meetingId)
     .all<CommentRow>()
+  const speaks = await context.env.DB.prepare(
+    `SELECT speak_requests.agenda_id, members.name AS name, speak_requests.started_at
+     FROM speak_requests
+     LEFT JOIN members ON members.email = speak_requests.member_email
+     WHERE speak_requests.meeting_id = ? AND speak_requests.started_at IS NOT NULL
+     ORDER BY speak_requests.started_at, speak_requests.rowid`,
+  )
+    .bind(meetingId)
+    .all<SpeakRow>()
   const members = await context.env.DB.prepare(
     `SELECT email, name FROM members WHERE status = 'active' ORDER BY name`,
   ).all<MemberName>()
   const names = members.results ?? []
 
-  const jobs: { agendaId: string; title: string; transcript: string; notes: string; comments: string }[] = []
+  const jobs: { agendaId: string; title: string; transcript: string; notes: string; comments: string; speaks: string }[] = []
   const kindLabel: Record<string, string> = { opinion: '의견', question: '질문', data_request: '자료 요청' }
   const statusLabel: Record<string, string> = { open: '미답변', answered: '답변함', reflected: '반영함' }
   for (const agenda of agendas.results ?? []) {
@@ -131,14 +141,18 @@ export const onRequestPost = async (context: {
         return `${row.name ?? ''} · ${kindLabel[row.kind] ?? row.kind} · ${statusLabel[row.status] ?? row.status}: ${row.content}${answer}`
       })
       .join('\n')
-    if (!transcript.trim() && !noteText.trim() && !commentText.trim()) continue
-    jobs.push({ agendaId: agenda.id, title: agenda.title, transcript, notes: noteText, comments: commentText })
+    const speakText = (speaks.results ?? [])
+      .filter((row) => row.agenda_id === agenda.id)
+      .map((row) => `${row.started_at} · ${row.name ?? ''}`)
+      .join('\n')
+    if (!transcript.trim() && !noteText.trim() && !commentText.trim() && !speakText.trim()) continue
+    jobs.push({ agendaId: agenda.id, title: agenda.title, transcript, notes: noteText, comments: commentText, speaks: speakText })
   }
   const loose = (transcripts.results ?? [])
     .filter((row) => !row.agenda_id)
     .map((row) => row.text)
     .join('\n')
-  if (loose.trim()) jobs.push({ agendaId: '', title: '회의 전체', transcript: loose, notes: '', comments: '' })
+  if (loose.trim()) jobs.push({ agendaId: '', title: '회의 전체', transcript: loose, notes: '', comments: '', speaks: '' })
 
   const encoder = new TextEncoder()
   const stream = new ReadableStream({
@@ -160,6 +174,7 @@ export const onRequestPost = async (context: {
             transcript: job.transcript,
             notes: job.notes,
             comments: job.comments,
+            speaks: job.speaks,
             names: names.map((member) => member.name),
           })
           if (result.quota) {
