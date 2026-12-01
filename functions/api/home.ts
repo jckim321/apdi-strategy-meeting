@@ -43,8 +43,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     )
       .bind(nextRow.id)
       .first<CountRow>()
-    const notes = await context.env.DB.prepare(
-      `SELECT COUNT(*) AS count FROM notes WHERE meeting_id = ?`,
+    const preComments = await context.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM pre_comments WHERE meeting_id = ?`,
     )
       .bind(nextRow.id)
       .first<CountRow>()
@@ -62,7 +62,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
       total: countOf(members?.count),
       slide_count: countOf(slides?.count),
       agenda_count: agendaRows.length,
-      note_count: countOf(notes?.count),
+      pre_comment_count: countOf(preComments?.count),
       agendas: agendaRows.map((agenda) => ({
         id: agenda.id,
         title: agenda.title,

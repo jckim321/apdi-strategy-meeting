@@ -37,7 +37,7 @@ type HomeNext = {
   total: number
   slide_count: number
   agenda_count: number
-  note_count: number
+  pre_comment_count: number
   agendas: HomeAgenda[]
 }
 type HomeQuality = { round: number; title: string; average: string }
@@ -593,8 +593,8 @@ function CommandHome({
                 </ul>
                 <div className="session-foot">
                   <p className="meta">
-                    참석 {formatGrouped(next.yes_count)}/{formatGrouped(next.total)} · 발표 자료 {formatGrouped(next.slide_count)}/{formatGrouped(next.agenda_count)} · 공동 메모{' '}
-                    {formatGrouped(next.note_count)}
+                    참석 {formatGrouped(next.yes_count)}/{formatGrouped(next.total)} · 발표 자료 {formatGrouped(next.slide_count)}/{formatGrouped(next.agenda_count)} · 사전 의견{' '}
+                    {formatGrouped(next.pre_comment_count)}
                   </p>
                   <div className="command-actions">
                     <button type="button" className="action secondary" onClick={() => onOpen(next.id, '안건')}>
@@ -984,6 +984,8 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             </div>
             {section === '위원' ? (
               <ChairAdmin />
+            ) : section === '참여' ? (
+              <PreCommentsPage />
             ) : section === '실행' ? (
               <ExecutionBoard
                 chair={role === 'chair'}
@@ -1004,6 +1006,315 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
         </main>
       </div>
     </div>
+  )
+}
+
+const preKindLabel: Record<string, string> = {
+  opinion: '의견',
+  question: '질문',
+  data_request: '자료 요청',
+}
+
+const preStatusLabel: Record<string, string> = {
+  open: '미답변',
+  answered: '답변함',
+  reflected: '반영함',
+}
+
+type PreComment = {
+  id: string
+  agenda_id: string
+  author_name: string | null
+  kind: string
+  content: string
+  status: string
+  answer: string | null
+  answered_name: string | null
+  mine: number
+  can_answer: number
+}
+
+function PreComments({
+  meetingId,
+  agendas,
+  writable,
+}: {
+  meetingId: string
+  agendas: { id: string; title: string }[]
+  writable: boolean
+}) {
+  const [rows, setRows] = useState<PreComment[]>([])
+  const [drafts, setDrafts] = useState<Record<string, { kind: string; content: string }>>({})
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editKind, setEditKind] = useState('opinion')
+  const [editContent, setEditContent] = useState('')
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    const res = await fetch(`/api/meetings/${meetingId}/pre-comments`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { comments: PreComment[] }
+    setRows(data.comments)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/pre-comments`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { comments: PreComment[] }) : null))
+      .then((data) => {
+        if (!cancelled && data) setRows(data.comments)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId])
+
+  function draftOf(agendaId: string) {
+    return drafts[agendaId] ?? { kind: 'opinion', content: '' }
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>, agendaId: string) {
+    event.preventDefault()
+    const draft = draftOf(agendaId)
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/agendas/${agendaId}/pre-comments`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      })
+      if (!res.ok) return
+      setDrafts((current) => ({ ...current, [agendaId]: { kind: 'opinion', content: '' } }))
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/pre-comments/${id}`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: editKind, content: editContent }),
+      })
+      if (!res.ok) return
+      setEditing(null)
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(id: string) {
+    const res = await fetch(`/api/meetings/${meetingId}/pre-comments/${id}`, { method: 'DELETE', cache: 'no-store' })
+    if (res.ok) await load()
+  }
+
+  async function reply(id: string, status: 'answered' | 'reflected') {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/pre-comments/${id}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer: answers[id] ?? '', status }),
+      })
+      if (!res.ok) return
+      setAnswers((current) => ({ ...current, [id]: '' }))
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="pre-list">
+      {agendas.map((agenda) => {
+        const comments = rows.filter((row) => row.agenda_id === agenda.id)
+        return (
+          <section key={agenda.id} className="pre-block">
+            <h3>{agenda.title}</h3>
+            {comments.length === 0 ? <p className="empty-note">아직 사전 의견이 없습니다</p> : null}
+            {comments.map((item) =>
+              editing === item.id ? (
+                <form key={item.id} className="meeting-form" onSubmit={(event) => void save(event, item.id)}>
+                  <label>
+                    종류
+                    <select value={editKind} onChange={(event) => setEditKind(event.target.value)}>
+                      <option value="opinion">의견</option>
+                      <option value="question">질문</option>
+                      <option value="data_request">자료 요청</option>
+                    </select>
+                  </label>
+                  <label>
+                    내용
+                    <textarea value={editContent} onChange={(event) => setEditContent(event.target.value)} required />
+                  </label>
+                  <div className="meeting-actions">
+                    <button type="submit" className="action" disabled={busy}>
+                      저장
+                    </button>
+                    <button type="button" className="action secondary" onClick={() => setEditing(null)}>
+                      취소
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <article key={item.id} className="pre-item">
+                  <p className="pre-meta">
+                    {item.author_name ?? '—'} · {preKindLabel[item.kind] ?? item.kind} · {preStatusLabel[item.status] ?? item.status}
+                  </p>
+                  <p>{item.content}</p>
+                  {item.answer ? (
+                    <p>
+                      답변 {item.answered_name ? `${item.answered_name} · ` : ''}
+                      {item.answer}
+                    </p>
+                  ) : null}
+                  {writable && item.mine === 1 ? (
+                    <div className="meeting-actions">
+                      <button
+                        type="button"
+                        className="action secondary"
+                        onClick={() => {
+                          setEditing(item.id)
+                          setEditKind(item.kind)
+                          setEditContent(item.content)
+                        }}
+                      >
+                        수정
+                      </button>
+                      <button type="button" className="action secondary" onClick={() => void remove(item.id)}>
+                        삭제
+                      </button>
+                    </div>
+                  ) : null}
+                  {writable && item.can_answer === 1 ? (
+                    <div className="pre-reply">
+                      <label>
+                        답변
+                        <textarea
+                          value={answers[item.id] ?? ''}
+                          onChange={(event) => setAnswers((current) => ({ ...current, [item.id]: event.target.value }))}
+                        />
+                      </label>
+                      <div className="meeting-actions">
+                        <button type="button" className="action secondary" disabled={busy} onClick={() => void reply(item.id, 'answered')}>
+                          답변함
+                        </button>
+                        <button type="button" className="action secondary" disabled={busy} onClick={() => void reply(item.id, 'reflected')}>
+                          반영함
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </article>
+              ),
+            )}
+            {writable ? (
+              <form className="meeting-form" onSubmit={(event) => void create(event, agenda.id)}>
+                <label>
+                  종류
+                  <select
+                    value={draftOf(agenda.id).kind}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [agenda.id]: { ...draftOf(agenda.id), kind: event.target.value },
+                      }))
+                    }
+                  >
+                    <option value="opinion">의견</option>
+                    <option value="question">질문</option>
+                    <option value="data_request">자료 요청</option>
+                  </select>
+                </label>
+                <label>
+                  내용
+                  <textarea
+                    value={draftOf(agenda.id).content}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [agenda.id]: { ...draftOf(agenda.id), content: event.target.value },
+                      }))
+                    }
+                    required
+                  />
+                </label>
+                <div className="meeting-actions">
+                  <button type="submit" className="action" disabled={busy}>
+                    등록
+                  </button>
+                </div>
+              </form>
+            ) : null}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+function PreCommentsPage() {
+  const [meeting, setMeeting] = useState<MeetingItem | null>(null)
+  const [agendas, setAgendas] = useState<{ id: string; title: string }[]>([])
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/meetings', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null))
+      .then(async (data) => {
+        if (cancelled) return
+        const next = data?.upcoming.find((item) => item.status === 'scheduled') ?? null
+        setMeeting(next)
+        if (!next) {
+          setAgendas([])
+          setReady(true)
+          return
+        }
+        const res = await fetch(`/api/meetings/${next.id}/agendas`, { cache: 'no-store' })
+        const rows = res.ok ? ((await res.json()) as AgendaItem[]) : []
+        if (!cancelled) {
+          setAgendas(rows.map((item) => ({ id: item.id, title: item.title })))
+          setReady(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReady(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (!ready) return null
+  return (
+    <section className="pre-page">
+      <h2>다음 회의 사전 의견</h2>
+      {!meeting ? (
+        <p className="pending">예정된 회의가 없습니다</p>
+      ) : (
+        <>
+          <p className="meta">
+            제{meeting.round}차 {meeting.title}
+          </p>
+          {agendas.length === 0 ? (
+            <p className="empty-note">안건이 없습니다</p>
+          ) : (
+            <PreComments meetingId={meeting.id} agendas={agendas} writable={meeting.status === 'scheduled'} />
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -5217,7 +5528,7 @@ function MeetingRoom({
 }) {
   const [more, setMore] = useState(false)
   const [picked, setPicked] = useState('')
-  const [pane, setPane] = useState<'slides' | 'record' | 'drafts'>('slides')
+  const [pane, setPane] = useState<'slides' | 'comments' | 'record' | 'drafts'>('slides')
   const [rail, setRail] = useState<AgendaItem[]>([])
   const [railTick, setRailTick] = useState(0)
   const [votes, setVotes] = useState<VoteItem[]>([])
@@ -5470,6 +5781,13 @@ function MeetingRoom({
                       </button>
                       <button
                         type="button"
+                        aria-current={pane === 'comments' ? 'page' : undefined}
+                        onClick={() => setPane('comments')}
+                      >
+                        사전 의견
+                      </button>
+                      <button
+                        type="button"
                         aria-current={pane === 'record' ? 'page' : undefined}
                         onClick={() => setPane('record')}
                       >
@@ -5485,6 +5803,17 @@ function MeetingRoom({
                     </div>
                     <div className="room-pane">
                       {pane === 'slides' ? <SlideFocus meetingId={detail.id} agendaId={picked} chair={chair} /> : null}
+                      {pane === 'comments' ? (
+                        picked ? (
+                          <PreComments
+                            meetingId={detail.id}
+                            agendas={[{ id: picked, title: topic }]}
+                            writable={detail.status === 'scheduled'}
+                          />
+                        ) : (
+                          <p className="empty-note">안건을 선택하세요</p>
+                        )
+                      ) : null}
                       {pane === 'record' ? (picked ? piece?.record : null) : null}
                       {pane === 'drafts' ? (picked ? piece?.drafts : board.wholeDrafts) : null}
                     </div>

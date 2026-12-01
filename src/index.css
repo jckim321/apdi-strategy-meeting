@@ -526,6 +526,34 @@ li,
   gap: 12px;
 }
 
+.pre-page h2 {
+  margin: 0 0 12px;
+}
+
+.pre-block {
+  margin: 0 0 20px;
+}
+
+.pre-item {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.pre-meta {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pre-reply textarea {
+  width: 100%;
+  min-height: 72px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
 .action.small {
   padding: 6px 10px;
   font-size: 13px;

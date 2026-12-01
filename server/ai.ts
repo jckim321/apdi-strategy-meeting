@@ -241,10 +241,10 @@ export async function transcribeRecording(env: AiEnv, recordingId: string) {
 
 export async function draftFromSource(
   env: AiEnv,
-  input: { title: string; transcript: string; notes: string; names: string[] },
+  input: { title: string; transcript: string; notes: string; comments: string; names: string[] },
 ) {
   const prompt = [
-    '당신은 한국어 회의록 서기입니다. 아래 안건의 받아쓰기와 공동 메모에 있는 내용만 사용하세요.',
+    '당신은 한국어 회의록 서기입니다. 아래 안건의 받아쓰기, 공동 메모, 사전 의견에 있는 내용만 사용하세요.',
     '설명 없이 JSON 객체만 출력하세요.',
     '{"summary":["요점"],"decisions":[{"content":"결정","perspective":"financial"}],"actions":[{"task":"할 일","owner":"담당 이름","due":"YYYY-MM-DD"}],"unresolved":["미결"]}',
     'decisions의 perspective는 financial, customer, process, growth 중 하나입니다. 재무, 고객, 내부 프로세스, 학습·성장으로 판단하기 어려우면 빈 문자열로 두세요.',
@@ -256,6 +256,8 @@ export async function draftFromSource(
     input.transcript || '(없음)',
     '공동 메모:',
     input.notes || '(없음)',
+    '사전 의견:',
+    input.comments || '(없음)',
   ].join('\n')
   try {
     const result = await env.AI.run(DRAFT_MODEL, {
