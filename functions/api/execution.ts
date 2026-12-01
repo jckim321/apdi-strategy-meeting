@@ -9,6 +9,9 @@ type ActionRow = {
   owner_name: string | null
   due_date: string | null
   status: string
+  volunteered: number
+  progress: number
+  last_report: string | null
   round: number
   meeting_title: string
   agenda_title: string | null
@@ -34,6 +37,10 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   const actions = await context.env.DB.prepare(
     `SELECT action_items.id, action_items.meeting_id, action_items.agenda_id, action_items.task,
             action_items.owner_email, members.name AS owner_name, action_items.due_date, action_items.status,
+            action_items.volunteered, action_items.progress,
+            (SELECT created_at FROM action_updates
+             WHERE action_id = action_items.id
+             ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_report,
             meetings.round, meetings.title AS meeting_title, agendas.title AS agenda_title
      FROM action_items
      JOIN meetings ON meetings.id = action_items.meeting_id
@@ -62,6 +69,9 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
       owner_name: row.owner_name,
       due_date: row.due_date,
       status: row.status,
+      volunteered: Number(row.volunteered) === 1 ? 1 : 0,
+      progress: Number(row.progress) || 0,
+      last_report: row.last_report,
       round: Number(row.round),
       meeting_title: row.meeting_title,
       agenda_title: row.agenda_title,

@@ -1372,6 +1372,71 @@ button.execution {
   color: color-mix(in srgb, #ff4d6a 75%, var(--text));
 }
 
+.vol-mark {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.progress-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.progress-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.progress-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.progress-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.report-list,
+.past-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.past-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.past-item {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.past-item p,
+.report-list li {
+  margin: 0 0 8px;
+}
+
 .draft-input {
   display: block;
   width: 100%;

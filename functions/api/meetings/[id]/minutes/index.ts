@@ -101,6 +101,8 @@ type ActionRow = {
   owner_name: string | null
   due_date: string | null
   status: string
+  volunteered: number
+  progress: number
 }
 type NoteRow = {
   id: string
@@ -141,7 +143,8 @@ export const onRequestGet = async (context: {
     .all<DecisionRow>()
   const actions = await context.env.DB.prepare(
     `SELECT action_items.id, action_items.agenda_id, action_items.task, action_items.owner_email,
-            members.name AS owner_name, action_items.due_date, action_items.status
+            members.name AS owner_name, action_items.due_date, action_items.status,
+            action_items.volunteered, action_items.progress
      FROM action_items
      LEFT JOIN members ON members.email = action_items.owner_email
      WHERE action_items.meeting_id = ?
@@ -195,7 +198,10 @@ export const onRequestGet = async (context: {
         owner_name: row.owner_name,
         due_date: row.due_date,
         status: row.status,
+        volunteered: Number(row.volunteered) === 1 ? 1 : 0,
+        progress: Number(row.progress) || 0,
         can_status: !locked && (member.role === 'chair' || row.owner_email === member.email),
+        can_report: member.role === 'chair' || row.owner_email === member.email,
       })),
       notes: (noteOf.get(agenda.id) ?? []).map((row) => ({
         id: row.id,

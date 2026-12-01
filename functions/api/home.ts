@@ -79,6 +79,19 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   )
     .bind(member.email, today)
     .first<CountRow>()
+  const reports = await context.env.DB.prepare(
+    `SELECT COUNT(*) AS count
+     FROM action_items
+     JOIN meetings ON meetings.id = action_items.meeting_id
+     WHERE action_items.owner_email = ? AND action_items.status != 'done'
+       AND date(COALESCE(
+         (SELECT MAX(created_at) FROM action_updates WHERE action_id = action_items.id),
+         action_items.created_at,
+         meetings.created_at
+       )) <= date(?, '-14 days')`,
+  )
+    .bind(member.email, today)
+    .first<CountRow>()
 
   let pendingMembers = 0
   let minutesWaiting = 0
@@ -168,6 +181,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     next,
     pending_members: pendingMembers,
     actions_due: countOf(actions?.count),
+    reports_due: countOf(reports?.count),
     minutes_waiting: minutesWaiting,
     minutes_meeting_id: minutesMeetingId,
     evaluations_due: evaluationsDue,

@@ -45,6 +45,7 @@ type HomeData = {
   next: HomeNext | null
   pending_members: number
   actions_due: number
+  reports_due: number
   minutes_waiting: number
   minutes_meeting_id: string | null
   evaluations_due: number
@@ -455,6 +456,9 @@ function CommandHome({
           : null,
         home.actions_due > 0
           ? { label: '내 실행과제 · 기한 7일 이내', count: home.actions_due, go: () => onSection('실행') }
+          : null,
+        home.reports_due > 0
+          ? { label: '진행 보고 필요', count: home.reports_due, go: () => onSection('실행') }
           : null,
         chair && home.minutes_waiting > 0
           ? {
@@ -3479,7 +3483,10 @@ type MinuteAction = {
   owner_name: string | null
   due_date: string | null
   status: string
+  volunteered: number
+  progress: number
   can_status: boolean
+  can_report: boolean
 }
 type MinuteNote = {
   id: string
@@ -4169,6 +4176,7 @@ function AgendaMinutes({
           <PerspectiveMark value={item.perspective} />
           {item.content}
         </p>
+        <TakeDecision meetingId={meetingId} decisionId={item.id} preset={item.content} onDone={onChange} />
         {chair ? (
           <div className="meeting-actions">
             <button
@@ -4208,9 +4216,12 @@ function AgendaMinutes({
     ) : (
       <div key={item.id}>
         <p>
-          {item.task} · {item.owner_name}
+          {item.task}
+          {item.volunteered === 1 ? <span className="vol-mark">자원</span> : null} · {item.owner_name}
           {item.due_date ? ` · ${item.due_date}` : ''} · {actionStatusLabel[item.status] ?? item.status}
         </p>
+        {!item.owner_email ? <ClaimAction meetingId={meetingId} actionId={item.id} onDone={onChange} /> : null}
+        {item.can_report ? <ProgressReport meetingId={meetingId} actionId={item.id} onDone={onChange} /> : null}
         {item.can_status ? (
           <div className="meeting-actions">
             {(['todo', 'doing', 'done', 'delayed'] as const).map((status) => (
@@ -5743,10 +5754,17 @@ function MeetingRoom({
             <button type="button" className={picked === '' ? 'rail-item is-on' : 'rail-item'} onClick={() => choose('')}>
               회의 전체
             </button>
+            <button
+              type="button"
+              className={picked === 'past' ? 'rail-item is-on' : 'rail-item'}
+              onClick={() => choose('past')}
+            >
+              지난 결정 점검
+            </button>
             {active.map(railButton)}
             {parked.length > 0 ? <p className="rail-label">보류함</p> : null}
             {parked.map(railButton)}
-            {chair && detail.status === 'live' && picked && picked !== rec.currentId ? (
+            {chair && detail.status === 'live' && picked && picked !== 'past' && picked !== rec.currentId ? (
               <button type="button" className="action rail-set" onClick={() => rec.selectAgenda(picked)}>
                 현재 안건으로 지정
               </button>
@@ -5754,9 +5772,14 @@ function MeetingRoom({
           </aside>
           <Minutes meetingId={detail.id} chair={chair} voteTick={voteTick} onPark={(id) => void park(id)}>
             {(board) => {
-              const piece = picked ? board.piece(picked) : null
-              const count = picked ? (piece?.count ?? 0) : board.wholeCount
-              const topic = picked ? (rail.find((item) => item.id === picked)?.title ?? '') : '회의 전체'
+              const reviewing = picked === 'past'
+              const piece = picked && !reviewing ? board.piece(picked) : null
+              const count = reviewing ? 0 : picked ? (piece?.count ?? 0) : board.wholeCount
+              const topic = reviewing
+                ? '지난 결정 점검'
+                : picked
+                  ? (rail.find((item) => item.id === picked)?.title ?? '')
+                  : '회의 전체'
               return (
                 <>
                   <section className="room-stage">
@@ -5771,6 +5794,10 @@ function MeetingRoom({
                       />
                     ))}
                     <h3 className="room-topic">{topic}</h3>
+                    {reviewing ? (
+                      <PastReview meetingId={detail.id} chair={chair} />
+                    ) : (
+                    <>
                     <div className="room-panes">
                       <button
                         type="button"
@@ -5817,12 +5844,14 @@ function MeetingRoom({
                       {pane === 'record' ? (picked ? piece?.record : null) : null}
                       {pane === 'drafts' ? (picked ? piece?.drafts : board.wholeDrafts) : null}
                     </div>
+                    </>
+                    )}
                   </section>
-                  {chair && (detail.status === 'live' || picked) ? (
+                  {chair && (detail.status === 'live' || (picked && !reviewing)) ? (
                     <aside className="room-side">
                       {detail.status === 'live' ? rec.controls : null}
-                      {picked ? piece?.quick : null}
-                      {picked ? <VoteCreate meetingId={detail.id} agendaId={picked} onDone={refreshVotes} /> : null}
+                      {picked && !reviewing ? piece?.quick : null}
+                      {picked && !reviewing ? <VoteCreate meetingId={detail.id} agendaId={picked} onDone={refreshVotes} /> : null}
                       {liveCards.map((vote) => (
                         <VoteCard
                           key={vote.id}
@@ -5917,6 +5946,9 @@ type TrackAction = {
   owner_name: string | null
   due_date: string | null
   status: string
+  volunteered: number
+  progress: number
+  last_report: string | null
   round: number
   meeting_title: string
   agenda_title: string | null
@@ -5965,6 +5997,297 @@ function sourceText(round: number, agenda: string | null) {
   return `제${round}차 회의 › ${agenda ?? '—'}`
 }
 
+function TakeDecision({
+  meetingId,
+  decisionId,
+  preset,
+  onDone,
+}: {
+  meetingId: string
+  decisionId: string
+  preset: string
+  onDone: () => Promise<void> | void
+}) {
+  const [open, setOpen] = useState(false)
+  const [task, setTask] = useState(preset)
+  const [due, setDue] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/decisions/${decisionId}/volunteer`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task, due_date: due }),
+      })
+      if (!res.ok) return
+      setOpen(false)
+      setDue('')
+      await onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="action secondary"
+        onClick={() => {
+          setTask(preset)
+          setOpen(true)
+        }}
+      >
+        제가 맡겠습니다
+      </button>
+    )
+  }
+  return (
+    <form className="meeting-form" onSubmit={(event) => void submit(event)}>
+      <label>
+        할 일
+        <textarea value={task} onChange={(event) => setTask(event.target.value)} required />
+      </label>
+      <label>
+        기한
+        <input type="date" value={due} onChange={(event) => setDue(event.target.value)} required />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          등록
+        </button>
+        <button type="button" className="action secondary" onClick={() => setOpen(false)}>
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function ClaimAction({
+  meetingId,
+  actionId,
+  onDone,
+}: {
+  meetingId: string
+  actionId: string
+  onDone: () => Promise<void> | void
+}) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      type="button"
+      className="action secondary"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true)
+        void fetch(`/api/meetings/${meetingId}/action-items/${actionId}/volunteer`, {
+          method: 'POST',
+          cache: 'no-store',
+        })
+          .then(async (res) => {
+            if (res.ok) await onDone()
+          })
+          .finally(() => setBusy(false))
+      }}
+    >
+      제가 맡겠습니다
+    </button>
+  )
+}
+
+function ProgressReport({
+  meetingId,
+  actionId,
+  onDone,
+}: {
+  meetingId: string
+  actionId: string
+  onDone: () => Promise<void> | void
+}) {
+  const [open, setOpen] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const complete = progress === 100 ? window.confirm('상태를 완료로 바꿀까요?') : false
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/action-items/${actionId}/updates`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress, note, complete }),
+      })
+      if (!res.ok) return
+      setOpen(false)
+      setNote('')
+      setProgress(0)
+      await onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="action secondary" onClick={() => setOpen(true)}>
+        진행 보고
+      </button>
+    )
+  }
+  return (
+    <form className="meeting-form" onSubmit={(event) => void submit(event)}>
+      <label>
+        진척률
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={progress}
+          aria-label="진척률"
+          onChange={(event) => setProgress(Number(event.target.value))}
+        />
+      </label>
+      <p className="num">{formatGrouped(progress)}%</p>
+      <label>
+        한 줄 보고
+        <input value={note} onChange={(event) => setNote(event.target.value)} required />
+      </label>
+      <div className="meeting-actions">
+        <button type="submit" className="action" disabled={busy}>
+          등록
+        </button>
+        <button type="button" className="action secondary" onClick={() => setOpen(false)}>
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
+type ReportRow = { id: string; author_name: string | null; progress: number; note: string; created_at: string }
+
+function ReportHistory({ meetingId, actionId }: { meetingId: string; actionId: string }) {
+  const [rows, setRows] = useState<ReportRow[] | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/action-items/${actionId}/updates`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { updates: ReportRow[] }) : null))
+      .then((data) => {
+        if (!cancelled) setRows(data?.updates ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setRows([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId, actionId])
+  if (!rows) return null
+  if (rows.length === 0) return <p className="empty-note">보고 이력이 없습니다</p>
+  return (
+    <ul className="report-list">
+      {rows.map((row) => (
+        <li key={row.id}>
+          <span className="num">{row.created_at.slice(0, 10)}</span>
+          {` · ${row.author_name ?? '—'} · ${formatGrouped(row.progress)}% · ${row.note}`}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+type PastAction = {
+  id: string
+  meeting_id: string
+  task: string
+  owner_name: string | null
+  due_date: string | null
+  status: string
+  progress: number
+  round: number
+  meeting_title: string
+  agenda_title: string | null
+  last_at: string | null
+  last_note: string | null
+  delayed: number
+}
+
+function PastReview({ meetingId, chair }: { meetingId: string; chair: boolean }) {
+  const [rows, setRows] = useState<PastAction[] | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/meetings/${meetingId}/past-actions`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { actions: PastAction[] }) : null))
+      .then((data) => {
+        if (!cancelled) setRows(data?.actions ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setRows([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId, tick])
+
+  async function changeStatus(item: PastAction, next: string) {
+    const res = await fetch(`/api/meetings/${item.meeting_id}/action-items/${item.id}/status`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: next }),
+    })
+    if (res.ok) setTick((value) => value + 1)
+  }
+
+  if (!rows) return null
+  if (rows.length === 0) return <p className="empty-note">아직 데이터가 없습니다</p>
+  return (
+    <div className="past-list">
+      {rows.map((item) => (
+        <article key={item.id} className="past-item">
+          <p>{item.task}</p>
+          <p>
+            {item.owner_name ?? '—'} ·{' '}
+            <span className={item.delayed ? 'is-late' : undefined}>{item.due_date ?? '—'}</span>
+            {item.delayed ? <span className="is-late"> · 지연</span> : null}
+            {` · 진척 ${formatGrouped(item.progress)}%`}
+          </p>
+          <p>
+            {item.last_at
+              ? `최근 보고 ${item.last_at.slice(0, 10)}${item.last_note ? ` · ${item.last_note}` : ''}`
+              : '최근 보고 없음'}
+          </p>
+          <p className="meta">
+            제{item.round}차 {item.meeting_title}
+            {item.agenda_title ? ` · ${item.agenda_title}` : ''}
+          </p>
+          {chair ? (
+            <select aria-label="상태" value={item.status} onChange={(event) => void changeStatus(item, event.target.value)}>
+              {actionStatuses.map((value) => (
+                <option key={value} value={value}>
+                  {actionStatusLabel[value]}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p>{actionStatusLabel[item.status] ?? item.status}</p>
+          )}
+        </article>
+      ))}
+    </div>
+  )
+}
+
 function ExecutionBoard({
   chair,
   focusPerspective,
@@ -5983,6 +6306,8 @@ function ExecutionBoard({
   const [owner, setOwner] = useState('')
   const [meeting, setMeeting] = useState('')
   const [perspective, setPerspective] = useState(focusPerspective ?? '')
+  const [historyId, setHistoryId] = useState('')
+  const [tick, setTick] = useState(0)
   const today = seoulDay()
 
   useEffect(() => {
@@ -6003,7 +6328,11 @@ function ExecutionBoard({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [tick])
+
+  function refresh() {
+    setTick((value) => value + 1)
+  }
 
   async function changeStatus(item: TrackAction, next: string) {
     const res = await fetch(`/api/meetings/${item.meeting_id}/action-items/${item.id}/status`, {
@@ -6153,6 +6482,7 @@ function ExecutionBoard({
                       <th>할 일</th>
                       <th>담당</th>
                       <th>기한</th>
+                      <th>진척</th>
                       <th>상태</th>
                       <th>출처</th>
                     </tr>
@@ -6162,9 +6492,35 @@ function ExecutionBoard({
                       const past = item.due_date != null && item.due_date.slice(0, 10) < today
                       return (
                         <tr key={item.id}>
-                          <td>{item.task}</td>
+                          <td>
+                            {item.task}
+                            {item.volunteered === 1 ? <span className="vol-mark">자원</span> : null}
+                            {!item.owner_email ? (
+                              <ClaimAction meetingId={item.meeting_id} actionId={item.id} onDone={refresh} />
+                            ) : null}
+                          </td>
                           <td>{item.owner_name ?? '—'}</td>
                           <td className={past ? 'is-late' : undefined}>{dueText(item.due_date, today)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="progress-hit"
+                              onClick={() => setHistoryId(historyId === item.id ? '' : item.id)}
+                            >
+                              <span className="progress-bar" aria-hidden="true">
+                                <i style={{ width: `${Math.min(100, Math.max(0, item.progress))}%` }} />
+                              </span>
+                              <span className="progress-meta num">
+                                {formatGrouped(item.progress)}% · {item.last_report ? item.last_report.slice(0, 10) : '—'}
+                              </span>
+                            </button>
+                            {historyId === item.id ? (
+                              <ReportHistory meetingId={item.meeting_id} actionId={item.id} />
+                            ) : null}
+                            {chair || item.owner_email === email ? (
+                              <ProgressReport meetingId={item.meeting_id} actionId={item.id} onDone={refresh} />
+                            ) : null}
+                          </td>
                           <td>{statusControl(item)}</td>
                           <td>
                             <button
@@ -6186,9 +6542,31 @@ function ExecutionBoard({
                   const past = item.due_date != null && item.due_date.slice(0, 10) < today
                   return (
                     <li key={item.id} className="exec-card">
-                      <p>{item.task}</p>
+                      <p>
+                        {item.task}
+                        {item.volunteered === 1 ? <span className="vol-mark">자원</span> : null}
+                      </p>
+                      {!item.owner_email ? (
+                        <ClaimAction meetingId={item.meeting_id} actionId={item.id} onDone={refresh} />
+                      ) : null}
                       <p>{item.owner_name ?? '—'}</p>
                       <p className={past ? 'is-late' : undefined}>{dueText(item.due_date, today)}</p>
+                      <button
+                        type="button"
+                        className="progress-hit"
+                        onClick={() => setHistoryId(historyId === item.id ? '' : item.id)}
+                      >
+                        <span className="progress-bar" aria-hidden="true">
+                          <i style={{ width: `${Math.min(100, Math.max(0, item.progress))}%` }} />
+                        </span>
+                        <span className="progress-meta num">
+                          {formatGrouped(item.progress)}% · {item.last_report ? item.last_report.slice(0, 10) : '—'}
+                        </span>
+                      </button>
+                      {historyId === item.id ? <ReportHistory meetingId={item.meeting_id} actionId={item.id} /> : null}
+                      {chair || item.owner_email === email ? (
+                        <ProgressReport meetingId={item.meeting_id} actionId={item.id} onDone={refresh} />
+                      ) : null}
                       <p>{statusControl(item)}</p>
                       <button
                         type="button"
@@ -6237,6 +6615,12 @@ function ExecutionBoard({
                         <td>
                           <PerspectiveMark value={item.perspective} />
                           {item.content}
+                          <TakeDecision
+                            meetingId={item.meeting_id}
+                            decisionId={item.id}
+                            preset={item.content}
+                            onDone={refresh}
+                          />
                         </td>
                         <td>
                           제{item.round}차 {item.meeting_title}
@@ -6256,6 +6640,12 @@ function ExecutionBoard({
                       <PerspectiveMark value={item.perspective} />
                       {item.content}
                     </p>
+                    <TakeDecision
+                      meetingId={item.meeting_id}
+                      decisionId={item.id}
+                      preset={item.content}
+                      onDone={refresh}
+                    />
                     <p>
                       제{item.round}차 {item.meeting_title}
                     </p>
