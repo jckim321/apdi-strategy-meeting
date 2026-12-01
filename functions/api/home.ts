@@ -1,5 +1,5 @@
 import { activeMember, json, type Env } from '../../server/gate.ts'
-import { asNumber, decisionActual, homeBsc, loadMetrics, seoulYear } from '../../server/bsc.ts'
+import { activeBscYear, asNumber, decisionActual, homeBsc, loadMetrics } from '../../server/bsc.ts'
 import { endedMeetings, hasResponded, loadResults, publishedMeetings } from '../../server/evaluations.ts'
 import { closeExpired, seoulStamp } from '../../server/votes.ts'
 
@@ -161,7 +161,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   }
   quality.reverse()
 
-  const bscYear = seoulYear()
+  const bscYear = await activeBscYear(context.env)
   const bscRows = await loadMetrics(context.env, bscYear)
   const bsc = homeBsc(bscRows, await decisionActual(context.env))
   const bscHasTarget = bscRows.some((row) => asNumber(row.target) != null)
@@ -180,6 +180,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     execution,
     quality,
     bsc,
+    bsc_year: bscYear,
     bsc_has_target: bscHasTarget,
   })
 }

@@ -1,6 +1,6 @@
 import { activeMember, json, requireChair, type Env } from '../../../server/gate.ts'
 import {
-  asNumber,
+  activeBscYear,
   decisionActual,
   isPerspective,
   loadMetrics,
@@ -67,6 +67,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   return json({
     year,
     years: await loadYears(context.env),
+    active_year: await activeBscYear(context.env),
     chair,
     metrics: rows.map((row) => viewMetric(row, chair, autoActual)),
   })

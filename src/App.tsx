@@ -54,7 +54,13 @@ type HomeData = {
   proposals_unseen: number
   execution: { total: number; done: number; progress: number; delayed: number } | null
   quality: HomeQuality[]
-  bsc?: { perspective: string; score: number | null; metrics: { name: string; rate: number | null }[] }[]
+  bsc?: {
+    perspective: string
+    score: number | null
+    waiting?: boolean
+    metrics: { name: string; rate: number | null; waiting?: boolean }[]
+  }[]
+  bsc_year?: number
   bsc_has_target?: boolean
 }
 type EvalAgenda = { id: string; title: string }
@@ -575,7 +581,10 @@ function CommandHome({
           <section className="panel span-8">
             <p className="kicker en">BALANCED SCORECARD</p>
             <div className="panel-title">
-              <h2>균형성과표 — 4대 관점</h2>
+              <h2>
+                균형성과표 — 4대 관점
+                {home.bsc_year != null ? <span className="num"> {home.bsc_year}</span> : null}
+              </h2>
               {home.bsc_has_target ? null : (
                 <button type="button" className="text-link" onClick={() => onSection('전략')}>
                   전략 메뉴에서 지표를 설정하세요
@@ -586,7 +595,21 @@ function CommandHome({
               {perspectives.map((item) => {
                 const group = home?.bsc?.find((row) => row.perspective === item.key)
                 const score = group?.score
+                const lines = group?.metrics ?? []
                 const ready = score != null
+                const waiting = !ready && lines.length > 0 && Boolean(group?.waiting)
+                const metricLine = (metric: { name: string; rate: number | null; waiting?: boolean }) => (
+                  <p key={metric.name} className="metric-line">
+                    <span>{metric.name}</span>
+                    <b>
+                      {metric.waiting
+                        ? '실적 입력 대기'
+                        : metric.rate == null
+                          ? '—'
+                          : `${formatGrouped(metric.rate)}%`}
+                    </b>
+                  </p>
+                )
                 return (
                   <article key={item.name} className={`score-tile ${item.tone}`}>
                     <h3>{item.name}</h3>
@@ -597,12 +620,24 @@ function CommandHome({
                         <span className="score-bar">
                           <i style={{ width: `${Math.min(100, score)}%` }} />
                         </span>
-                        {group?.metrics.map((metric) => (
-                          <p key={metric.name} className="metric-line">
-                            <span>{metric.name}</span>
-                            <b>{metric.rate == null ? '—' : `${formatGrouped(metric.rate)}%`}</b>
-                          </p>
-                        ))}
+                        {lines.map(metricLine)}
+                      </>
+                    ) : waiting ? (
+                      <>
+                        <Ring rate={0} />
+                        <p className="score-plain num">0%</p>
+                        <span className="score-bar">
+                          <i style={{ width: '0%' }} />
+                        </span>
+                        {lines.map(metricLine)}
+                        <p className="metric-missing">실적 입력 대기</p>
+                      </>
+                    ) : lines.length > 0 ? (
+                      <>
+                        <Ring />
+                        <p className="score-plain num">—</p>
+                        <span className="score-bar" />
+                        {lines.map(metricLine)}
                       </>
                     ) : (
                       <>
@@ -5811,6 +5846,7 @@ type StrategyMetric = {
   auto_key: string | null
   sort_no: number
   rate: number | null
+  waiting?: number
   show_amount?: number
   target?: number | null
   actual?: number | null
@@ -5819,6 +5855,7 @@ type StrategyMetric = {
 type StrategyData = {
   year: number
   years: number[]
+  active_year: number
   chair: boolean
   metrics: StrategyMetric[]
 }
@@ -6012,6 +6049,48 @@ function perspectiveCounts(links: TrackData | null, key: string) {
   }
 }
 
+function ActualQuick({ metric, onSaved }: { metric: StrategyMetric; onSaved: () => Promise<void> }) {
+  const [value, setValue] = useState(metric.actual == null ? '' : groupAmount(String(metric.actual)))
+  const [busy, setBusy] = useState(false)
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/strategy/${metric.id}`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: metric.name,
+          unit: metric.unit,
+          why: metric.why ?? '',
+          show_amount: metric.show_amount ?? 1,
+          target: metric.target ?? null,
+          actual: amountOrNull(value),
+        }),
+      })
+      if (res.ok) await onSaved()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="bsc-actual" onSubmit={(event) => void save(event)}>
+      <input
+        aria-label="실적"
+        value={value}
+        inputMode="decimal"
+        onChange={(event) => setValue(groupAmount(event.target.value))}
+      />
+      <button type="submit" className="action secondary" disabled={busy}>
+        저장
+      </button>
+    </form>
+  )
+}
+
 function StrategyBoard({
   chair,
   onDecisions,
@@ -6034,6 +6113,8 @@ function StrategyBoard({
   const [showAmount, setShowAmount] = useState('1')
   const [target, setTarget] = useState('')
   const [actual, setActual] = useState('')
+  const [targetYear, setTargetYear] = useState<number | null>(null)
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -6162,28 +6243,112 @@ function StrategyBoard({
     if (res.ok) await reload()
   }
 
+  async function setActive() {
+    if (year == null) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/strategy/active', {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ year }),
+      })
+      if (res.ok) await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function transfer(mode: 'copy' | 'move', to: number | null) {
+    if (year == null || to == null) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const res = await fetch('/api/strategy/transfer', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: year, to, mode }),
+      })
+      if (!res.ok) return
+      const result = (await res.json()) as { done: number; skipped: number }
+      const verb = mode === 'copy' ? '복사' : '이동'
+      const parts = [`${formatGrouped(result.done)}건을 ${verb}했습니다`]
+      if (result.skipped > 0) parts.push(`${formatGrouped(result.skipped)}건은 같은 이름이 있어 건너뛰었습니다`)
+      setNotice(parts.join('. '))
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const years = data?.years ?? []
   const metrics = data?.metrics ?? []
+  const otherYears = years.filter((item) => item !== year)
+  const chosenTarget = otherYears.includes(targetYear ?? -1) ? targetYear : (otherYears[0] ?? null)
 
   return (
     <div className="strategy">
-      <label className="year-row">
-        연도
-        <select
-          value={year ?? ''}
-          onChange={(event) => {
-            setEditing(null)
-            setAdding(null)
-            setYear(Number(event.target.value))
-          }}
-        >
-          {years.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="year-tools">
+        <label className="year-row">
+          연도
+          <select
+            value={year ?? ''}
+            onChange={(event) => {
+              setEditing(null)
+              setAdding(null)
+              setNotice('')
+              setYear(Number(event.target.value))
+            }}
+          >
+            {years.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </label>
+        {chair && data ? (
+          <>
+            <p className="year-active">
+              기준 연도 <b className="num">{data.active_year}</b>
+            </p>
+            <button type="button" className="action secondary" disabled={busy || year == null} onClick={() => void setActive()}>
+              기준 연도로 지정
+            </button>
+            <label className="year-row">
+              대상 연도
+              <select
+                value={chosenTarget ?? ''}
+                onChange={(event) => setTargetYear(Number(event.target.value))}
+              >
+                {otherYears.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="action secondary"
+              disabled={busy || chosenTarget == null}
+              onClick={() => void transfer('copy', chosenTarget)}
+            >
+              다른 연도로 복사
+            </button>
+            <button
+              type="button"
+              className="action secondary"
+              disabled={busy || chosenTarget == null}
+              onClick={() => void transfer('move', chosenTarget)}
+            >
+              다른 연도로 이동
+            </button>
+          </>
+        ) : null}
+      </div>
+      {notice ? <p className="year-notice">{notice}</p> : null}
       <div className="tabs roadmap-tabs">
         <button type="button" aria-current={face === 'bsc' ? 'page' : undefined} onClick={() => setFace('bsc')}>
           BSC 지표
@@ -6215,7 +6380,9 @@ function StrategyBoard({
                       onClick={() => setOpenId((current) => (current === metric.id ? null : metric.id))}
                     >
                       <span>{metric.name}</span>
-                      <b className="num">{metric.rate == null ? '—' : `${formatGrouped(metric.rate)}%`}</b>
+                      <b className="num">
+                        {metric.rate != null ? `${formatGrouped(metric.rate)}%` : metric.waiting ? '실적 입력 대기' : '—'}
+                      </b>
                       <span className="metric-bar">
                         <i style={{ width: `${width}%` }} />
                       </span>
@@ -6266,6 +6433,9 @@ function StrategyBoard({
                           </button>
                         </div>
                       </form>
+                    ) : null}
+                    {chair && !auto && editing !== metric.id && 'target' in metric ? (
+                      <ActualQuick key={`${metric.id}-${metric.actual ?? ''}`} metric={metric} onSaved={reload} />
                     ) : null}
                     {chair && editing !== metric.id ? (
                       <div className="meeting-actions">

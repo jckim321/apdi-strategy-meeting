@@ -66,13 +66,30 @@ export async function loadMetrics(env: Env, year: number) {
   return rows.results ?? []
 }
 
+export function yearWindow(now = new Date()) {
+  const year = seoulYear(now)
+  return [year - 1, year, year + 1, year + 2]
+}
+
 export async function loadYears(env: Env) {
   const rows = await env.DB.prepare(`SELECT DISTINCT year FROM bsc_metrics ORDER BY year`).all<{ year: number }>()
-  const years = (rows.results ?? []).map((row) => Number(row.year)).filter((year) => Number.isFinite(year))
-  const current = seoulYear()
-  if (!years.includes(current)) years.push(current)
-  years.sort((a, b) => a - b)
-  return years
+  const years = new Set(
+    (rows.results ?? []).map((row) => Number(row.year)).filter((year) => Number.isFinite(year)),
+  )
+  for (const year of yearWindow()) years.add(year)
+  return [...years].sort((a, b) => a - b)
+}
+
+export async function activeBscYear(env: Env) {
+  const row = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'bsc_active_year'`).first<{
+    value: string | null
+  }>()
+  const text = row?.value?.trim() ?? ''
+  if (text) {
+    const year = Number(text)
+    if (Number.isInteger(year) && year >= 2000 && year <= 2100) return year
+  }
+  return seoulYear()
 }
 
 export function viewMetric(row: MetricRow, chair: boolean, autoActual: number | null) {
@@ -88,6 +105,7 @@ export function viewMetric(row: MetricRow, chair: boolean, autoActual: number | 
     auto_key: row.auto_key,
     sort_no: Number(row.sort_no),
     rate: achievement(actual, target),
+    waiting: target != null && actual == null ? 1 : 0,
   }
   if (!chair && !shown) return base
   return {
@@ -104,7 +122,8 @@ export function homeBsc(rows: MetricRow[], autoActual: number | null) {
       .filter((row) => row.perspective === perspective)
       .map((row) => {
         const actual = row.auto_key === 'decision_rate' ? autoActual : asNumber(row.actual)
-        return { name: row.name, rate: achievement(actual, asNumber(row.target)) }
+        const target = asNumber(row.target)
+        return { name: row.name, rate: achievement(actual, target), waiting: target != null && actual == null }
       })
     const usable = scored.filter((item) => item.rate != null)
     const score =
@@ -114,7 +133,8 @@ export function homeBsc(rows: MetricRow[], autoActual: number | null) {
     return {
       perspective,
       score,
-      metrics: scored.slice(0, 2),
+      waiting: scored.some((item) => item.waiting),
+      metrics: scored.slice(0, 2).map((item) => ({ name: item.name, rate: item.rate, waiting: item.waiting })),
     }
   })
 }

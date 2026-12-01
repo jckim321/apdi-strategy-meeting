@@ -979,7 +979,38 @@ li,
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
+}
+
+.year-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
   margin: 0 0 16px;
+}
+
+.year-active,
+.year-notice {
+  margin: 0;
+}
+
+.year-notice {
+  margin: -8px 0 16px;
+}
+
+.bsc-actual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bsc-actual input {
+  width: 8rem;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 .year-row select {
