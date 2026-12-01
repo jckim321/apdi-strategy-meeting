@@ -3342,6 +3342,26 @@ export function Slides({ meetingId, chair }: { meetingId: string; chair: boolean
   )
 }
 
+type SlideQuestion = {
+  id: string
+  slide_id: string
+  page_no: number
+  author_name: string | null
+  content: string
+  status: string
+  answer: string | null
+  answered_name: string | null
+  mine: number
+  can_answer: number
+}
+
+type SlideQuestionList = {
+  can_write: number
+  questions: SlideQuestion[]
+}
+
+const questionStatusLabel: Record<string, string> = { open: '미답변', answered: '답변함' }
+
 function PdfViewer({
   meetingId,
   slide,
@@ -3359,6 +3379,13 @@ function PdfViewer({
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(0)
+  const [questionData, setQuestionData] = useState<SlideQuestionList | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editContent, setEditContent] = useState('')
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [questionBusy, setQuestionBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -3424,6 +3451,28 @@ function PdfViewer({
     }
   }, [doc, page])
 
+  async function loadQuestions() {
+    const res = await fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) return
+    setQuestionData((await res.json()) as SlideQuestionList)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    setQuestionData(null)
+    fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as SlideQuestionList) : null))
+      .then((data) => {
+        if (!cancelled && data) setQuestionData(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meetingId, slide.agenda_id])
+
   async function download() {
     const res = await fetch(`/api/meetings/${meetingId}/slides/${slide.id}?download=1`, {
       cache: 'no-store',
@@ -3435,6 +3484,153 @@ function PdfViewer({
     link.download = slide.file_name
     link.click()
     URL.revokeObjectURL(url)
+  }
+
+  async function ask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const content = draft.trim()
+    if (!content) return
+    setQuestionBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slide_id: slide.id, page_no: page, content }),
+      })
+      if (!res.ok) return
+      setDraft('')
+      setAsking(false)
+      await loadQuestions()
+    } finally {
+      setQuestionBusy(false)
+    }
+  }
+
+  async function saveQuestion(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault()
+    const content = editContent.trim()
+    if (!content) return
+    setQuestionBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/slide-questions/${id}`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      })
+      if (!res.ok) return
+      setEditing(null)
+      await loadQuestions()
+    } finally {
+      setQuestionBusy(false)
+    }
+  }
+
+  async function removeQuestion(id: string) {
+    const res = await fetch(`/api/meetings/${meetingId}/slide-questions/${id}`, { method: 'DELETE', cache: 'no-store' })
+    if (res.ok) await loadQuestions()
+  }
+
+  async function replyQuestion(id: string, status: 'open' | 'answered') {
+    setQuestionBusy(true)
+    try {
+      const res = await fetch(`/api/meetings/${meetingId}/slide-questions/${id}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer: answers[id] ?? '', status }),
+      })
+      if (!res.ok) return
+      setAnswers((current) => ({ ...current, [id]: '' }))
+      await loadQuestions()
+    } finally {
+      setQuestionBusy(false)
+    }
+  }
+
+  const questions = questionData?.questions ?? []
+  const canWrite = questionData?.can_write === 1
+  const pageCounts = new Map<number, number>()
+  for (const item of questions) {
+    if (item.slide_id !== slide.id) continue
+    pageCounts.set(item.page_no, (pageCounts.get(item.page_no) ?? 0) + 1)
+  }
+  const questionChips = [...pageCounts.entries()].sort((left, right) => left[0] - right[0])
+  const pageQuestions = pageCounts.get(page) ?? 0
+  const currentQuestions = questions.filter((item) => item.slide_id === slide.id && item.page_no === page)
+  const olderQuestions = questions.filter((item) => item.slide_id !== slide.id)
+
+  function questionCard(item: SlideQuestion, showPage: boolean) {
+    if (editing === item.id) {
+      return (
+        <form key={item.id} className="meeting-form q-item" onSubmit={(event) => void saveQuestion(event, item.id)}>
+          <label>
+            내용
+            <textarea value={editContent} onChange={(event) => setEditContent(event.target.value)} required />
+          </label>
+          <div className="meeting-actions">
+            <button type="submit" className="action" disabled={questionBusy}>
+              저장
+            </button>
+            <button type="button" className="action secondary" onClick={() => setEditing(null)}>
+              취소
+            </button>
+          </div>
+        </form>
+      )
+    }
+    return (
+      <article key={item.id} className="q-item">
+        <p className="q-meta">
+          {item.author_name ?? '—'}
+          {showPage ? ` · ${formatGrouped(item.page_no)}쪽` : ''} · {questionStatusLabel[item.status] ?? item.status}
+        </p>
+        <p>{item.content}</p>
+        {item.answer ? (
+          <p>
+            답변 {item.answered_name ? `${item.answered_name} · ` : ''}
+            {item.answer}
+          </p>
+        ) : null}
+        {canWrite && item.mine === 1 ? (
+          <div className="meeting-actions">
+            <button
+              type="button"
+              className="action secondary"
+              onClick={() => {
+                setEditing(item.id)
+                setEditContent(item.content)
+              }}
+            >
+              수정
+            </button>
+            <button type="button" className="action secondary" onClick={() => void removeQuestion(item.id)}>
+              삭제
+            </button>
+          </div>
+        ) : null}
+        {canWrite && item.can_answer === 1 ? (
+          <div>
+            <label>
+              답변
+              <textarea
+                value={answers[item.id] ?? ''}
+                onChange={(event) => setAnswers((current) => ({ ...current, [item.id]: event.target.value }))}
+              />
+            </label>
+            <div className="meeting-actions">
+              <button type="button" className="action secondary" disabled={questionBusy} onClick={() => void replyQuestion(item.id, 'answered')}>
+                답변함
+              </button>
+              <button type="button" className="action secondary" disabled={questionBusy} onClick={() => void replyQuestion(item.id, 'open')}>
+                미답변
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </article>
+    )
   }
 
   return (
@@ -3461,15 +3657,54 @@ function PdfViewer({
         >
           다음
         </button>
+        {canWrite ? (
+          <button type="button" className="action" onClick={() => setAsking((value) => !value)}>
+            이 페이지에 질문
+          </button>
+        ) : null}
         {chair ? (
           <button type="button" className="action" onClick={() => void download()}>
             내려받기
           </button>
         ) : null}
       </div>
-      <p>{pageCount ? `${page} / ${pageCount}` : ''}</p>
-      <div className="viewer-page">
-        <canvas ref={canvasRef} />
+      {canWrite && asking ? (
+        <form className="meeting-form" onSubmit={(event) => void ask(event)}>
+          <label>
+            질문
+            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} required />
+          </label>
+          <button type="submit" className="action" disabled={questionBusy}>
+            저장
+          </button>
+        </form>
+      ) : null}
+      {questionChips.length > 0 ? (
+        <div className="q-chips">
+          <span>질문 있는 페이지</span>
+          {questionChips.map(([pageNo, count]) => (
+            <button key={pageNo} type="button" className="q-chip" onClick={() => setPage(pageNo)}>
+              {formatGrouped(pageNo)} · {formatGrouped(count)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="viewer-stage">
+        <div>
+          <p className="viewer-page-no">
+            {pageCount ? `${page} / ${pageCount}` : ''}
+            {pageCount && pageQuestions > 0 ? <span className="q-badge">{formatGrouped(pageQuestions)}</span> : null}
+          </p>
+          <div className="viewer-page">
+            <canvas ref={canvasRef} />
+          </div>
+        </div>
+        <div className="q-list">
+          {currentQuestions.length === 0 ? <p className="empty-note">이 페이지에 질문이 없습니다</p> : null}
+          {currentQuestions.map((item) => questionCard(item, false))}
+          {olderQuestions.length > 0 ? <p className="q-old-label">이전 자료의 질문</p> : null}
+          {olderQuestions.map((item) => questionCard(item, true))}
+        </div>
       </div>
     </div>
   )

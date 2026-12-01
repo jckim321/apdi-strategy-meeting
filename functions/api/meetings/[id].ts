@@ -99,6 +99,7 @@ type SlideBucket = {
 }
 
 const meetingTables = [
+  'slide_questions',
   'slides',
   'transcripts',
   'recordings',

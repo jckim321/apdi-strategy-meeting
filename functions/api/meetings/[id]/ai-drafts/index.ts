@@ -14,6 +14,14 @@ type CommentRow = {
   answer: string | null
 }
 type SpeakRow = { agenda_id: string; name: string | null; started_at: string }
+type QuestionRow = {
+  agenda_id: string
+  name: string | null
+  page_no: number
+  content: string
+  status: string
+  answer: string | null
+}
 type MemberName = { email: string; name: string }
 type DraftRow = {
   id: string
@@ -117,14 +125,25 @@ export const onRequestPost = async (context: {
   )
     .bind(meetingId)
     .all<SpeakRow>()
+  const questions = await context.env.DB.prepare(
+    `SELECT slide_questions.agenda_id, members.name AS name, slide_questions.page_no, slide_questions.content,
+            slide_questions.status, slide_questions.answer
+     FROM slide_questions
+     LEFT JOIN members ON members.email = slide_questions.author_email
+     WHERE slide_questions.meeting_id = ?
+     ORDER BY slide_questions.created_at, slide_questions.rowid`,
+  )
+    .bind(meetingId)
+    .all<QuestionRow>()
   const members = await context.env.DB.prepare(
     `SELECT email, name FROM members WHERE status = 'active' ORDER BY name`,
   ).all<MemberName>()
   const names = members.results ?? []
 
-  const jobs: { agendaId: string; title: string; transcript: string; notes: string; comments: string; speaks: string }[] = []
+  const jobs: { agendaId: string; title: string; transcript: string; notes: string; comments: string; speaks: string; questions: string }[] = []
   const kindLabel: Record<string, string> = { opinion: '의견', question: '질문', data_request: '자료 요청' }
   const statusLabel: Record<string, string> = { open: '미답변', answered: '답변함', reflected: '반영함' }
+  const questionStatusLabel: Record<string, string> = { open: '미답변', answered: '답변함' }
   for (const agenda of agendas.results ?? []) {
     const transcript = (transcripts.results ?? [])
       .filter((row) => row.agenda_id === agenda.id)
@@ -145,14 +164,31 @@ export const onRequestPost = async (context: {
       .filter((row) => row.agenda_id === agenda.id)
       .map((row) => `${row.started_at} · ${row.name ?? ''}`)
       .join('\n')
-    if (!transcript.trim() && !noteText.trim() && !commentText.trim() && !speakText.trim()) continue
-    jobs.push({ agendaId: agenda.id, title: agenda.title, transcript, notes: noteText, comments: commentText, speaks: speakText })
+    const questionText = (questions.results ?? [])
+      .filter((row) => row.agenda_id === agenda.id)
+      .map((row) => {
+        const answer = row.answer ? ` / 답변: ${row.answer}` : ''
+        return `${row.name ?? ''} · ${row.page_no}쪽 · ${questionStatusLabel[row.status] ?? row.status}: ${row.content}${answer}`
+      })
+      .join('\n')
+    if (!transcript.trim() && !noteText.trim() && !commentText.trim() && !speakText.trim() && !questionText.trim()) continue
+    jobs.push({
+      agendaId: agenda.id,
+      title: agenda.title,
+      transcript,
+      notes: noteText,
+      comments: commentText,
+      speaks: speakText,
+      questions: questionText,
+    })
   }
   const loose = (transcripts.results ?? [])
     .filter((row) => !row.agenda_id)
     .map((row) => row.text)
     .join('\n')
-  if (loose.trim()) jobs.push({ agendaId: '', title: '회의 전체', transcript: loose, notes: '', comments: '', speaks: '' })
+  if (loose.trim()) {
+    jobs.push({ agendaId: '', title: '회의 전체', transcript: loose, notes: '', comments: '', speaks: '', questions: '' })
+  }
 
   const encoder = new TextEncoder()
   const stream = new ReadableStream({
@@ -175,6 +211,7 @@ export const onRequestPost = async (context: {
             notes: job.notes,
             comments: job.comments,
             speaks: job.speaks,
+            questions: job.questions,
             names: names.map((member) => member.name),
           })
           if (result.quota) {
