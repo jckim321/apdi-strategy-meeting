@@ -1,4 +1,4 @@
-import { activeMember, json, type Env, type MemberRecord } from '../../../../../server/gate.ts'
+import { activeMember, json, requireChair, type Env, type MemberRecord } from '../../../../../server/gate.ts'
 
 export const MAX_PDF_BYTES = 50 * 1024 * 1024
 
@@ -82,12 +82,15 @@ export const onRequestGet = async (context: {
   if (!meeting) return json(null, 404)
 
   const rows = await context.env.DB.prepare(
-    `SELECT slides.id, slides.agenda_id, agendas.title AS agenda_title, agendas.order_no,
+    `SELECT slides.id, slides.agenda_id,
+            CASE WHEN slides.agenda_id = '' THEN '회의 전체' ELSE agendas.title END AS agenda_title,
+            COALESCE(agendas.order_no, 0) AS order_no,
             slides.file_name, slides.size, slides.page_count, agendas.presenter_email
      FROM slides
-     JOIN agendas ON agendas.id = slides.agenda_id AND agendas.meeting_id = slides.meeting_id
+     LEFT JOIN agendas ON agendas.id = slides.agenda_id AND agendas.meeting_id = slides.meeting_id
      WHERE slides.meeting_id = ?
-     ORDER BY agendas.order_no, slides.created_at`,
+       AND (slides.agenda_id = '' OR agendas.id IS NOT NULL)
+     ORDER BY CASE WHEN slides.agenda_id = '' THEN 0 ELSE 1 END, agendas.order_no, slides.created_at`,
   )
     .bind(meetingId)
     .all<SlideRow>()
@@ -113,4 +116,61 @@ export const onRequestGet = async (context: {
       .filter((agenda) => canManage(member, agenda.presenter_email))
       .map((agenda) => agenda.id),
   })
+}
+
+export const onRequestPost = async (context: {
+  request: Request
+  env: SlideEnv
+  params: { id?: string | string[] }
+}): Promise<Response> => {
+  const chair = await requireChair(context.env, context.request)
+  if (chair instanceof Response) return chair
+  const meetingId = routeParam(context.params, 'id')
+  if (!meetingId) return json(null, 400)
+
+  const meeting = await context.env.DB.prepare(`SELECT id FROM meetings WHERE id = ?`)
+    .bind(meetingId)
+    .first<{ id: string }>()
+  if (!meeting) return json(null, 404)
+
+  let form: FormData
+  try {
+    form = await context.request.formData()
+  } catch {
+    return json(null, 400)
+  }
+  const file = form.get('file')
+  if (!(file instanceof File)) return json(null, 400)
+  const fileName = file.name.split(/[/\\]/).pop()?.trim() ?? ''
+  if (!fileName.toLowerCase().endsWith('.pdf')) return json(null, 400)
+  if (file.size <= 0 || file.size > MAX_PDF_BYTES) return json(null, 400)
+
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (bytes.byteLength <= 0 || bytes.byteLength > MAX_PDF_BYTES || !isPdf(bytes)) return json(null, 400)
+
+  const id = crypto.randomUUID()
+  const fileKey = `meetings/${meetingId}/${id}.pdf`
+  const existing = await context.env.DB.prepare(
+    `SELECT file_key FROM slides WHERE meeting_id = ? AND agenda_id = ?`,
+  )
+    .bind(meetingId, '')
+    .all<{ file_key: string }>()
+
+  await context.env.SLIDES.put(fileKey, bytes, {
+    httpMetadata: { contentType: 'application/pdf' },
+  })
+  for (const row of existing.results ?? []) {
+    await context.env.SLIDES.delete(row.file_key)
+  }
+  await context.env.DB.prepare(`DELETE FROM slides WHERE meeting_id = ? AND agenda_id = ?`)
+    .bind(meetingId, '')
+    .run()
+  await context.env.DB.prepare(
+    `INSERT INTO slides (id, meeting_id, agenda_id, file_key, file_name, size, page_count, uploaded_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(id, meetingId, '', fileKey, fileName, String(bytes.byteLength), String(countPdfPages(bytes)), chair.email)
+    .run()
+
+  return json({ id })
 }

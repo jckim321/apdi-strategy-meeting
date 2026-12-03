@@ -3322,7 +3322,8 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
             <>
               <p>
                 {item.order_no} · {item.title} · {item.presenter_name ?? '—'} · {item.minutes}분 ·{' '}
-                {kindLabel[item.kind]} · {agendaStatusLabel[item.status]}
+                {kindLabel[item.kind]} · {agendaStatusLabel[item.status]} ·{' '}
+                {slideAgendaIds.includes(item.id) ? '자료 있음' : '자료 없음'}
               </p>
               {chair || uploadIds.includes(item.id) ? (
                 <div className="meeting-actions">
@@ -3684,8 +3685,10 @@ function PdfViewer({
     }
   }, [doc, page])
 
+  const questionAgenda = slide.agenda_id === '' ? 'all' : slide.agenda_id
+
   async function loadQuestions() {
-    const res = await fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, {
+    const res = await fetch(`/api/meetings/${meetingId}/agendas/${questionAgenda}/slide-questions`, {
       cache: 'no-store',
     })
     if (!res.ok) return
@@ -3695,7 +3698,7 @@ function PdfViewer({
   useEffect(() => {
     let cancelled = false
     setQuestionData(null)
-    fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, { cache: 'no-store' })
+    fetch(`/api/meetings/${meetingId}/agendas/${questionAgenda}/slide-questions`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as SlideQuestionList) : null))
       .then((data) => {
         if (!cancelled && data) setQuestionData(data)
@@ -3704,7 +3707,7 @@ function PdfViewer({
     return () => {
       cancelled = true
     }
-  }, [meetingId, slide.agenda_id])
+  }, [meetingId, questionAgenda])
 
   async function download() {
     const res = await fetch(`/api/meetings/${meetingId}/slides/${slide.id}?download=1`, {
@@ -3725,7 +3728,7 @@ function PdfViewer({
     if (!content) return
     setQuestionBusy(true)
     try {
-      const res = await fetch(`/api/meetings/${meetingId}/agendas/${slide.agenda_id}/slide-questions`, {
+      const res = await fetch(`/api/meetings/${meetingId}/agendas/${questionAgenda}/slide-questions`, {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
@@ -4880,34 +4883,83 @@ function AgendaMinutes({
 
 function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaId: string; chair: boolean }) {
   const [slide, setSlide] = useState<SlideItem | null>(null)
+  const [uploadIds, setUploadIds] = useState<string[]>([])
   const [ready, setReady] = useState(false)
+  const [loadedAgenda, setLoadedAgenda] = useState<string | null>(null)
+  const [tick, setTick] = useState(0)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const meetingWide = agendaId === ''
+  const canUploadAgenda = !meetingWide && uploadIds.includes(agendaId)
 
   useEffect(() => {
     let cancelled = false
     setReady(false)
     setSlide(null)
-    if (!agendaId) {
-      setReady(true)
-      return
-    }
+    setUploadIds([])
     fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
       .then((data) => {
         if (cancelled) return
+        setUploadIds(data?.upload_agenda_ids ?? [])
         setSlide(data?.slides.find((item) => item.agenda_id === agendaId) ?? null)
+        setLoadedAgenda(agendaId)
         setReady(true)
       })
       .catch(() => {
-        if (!cancelled) setReady(true)
+        if (!cancelled) {
+          setLoadedAgenda(agendaId)
+          setReady(true)
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [meetingId, agendaId])
+  }, [meetingId, agendaId, tick])
 
-  if (!agendaId || !ready) return null
-  if (!slide) return <p className="empty-note">이 안건에 발표 자료가 없습니다</p>
-  return <PdfViewer meetingId={meetingId} slide={slide} chair={chair} hideClose onClose={() => {}} />
+  function pickFile() {
+    if (slide && !window.confirm('기존 자료를 교체합니다')) return
+    fileRef.current?.click()
+  }
+
+  async function onFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (file.size > 50 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.pdf')) return
+    const body = new FormData()
+    body.set('file', file)
+    const res = await fetch(meetingWide ? `/api/meetings/${meetingId}/slides` : `/api/meetings/${meetingId}/agendas/${agendaId}/slides`, {
+      method: 'POST',
+      cache: 'no-store',
+      body,
+    })
+    if (res.ok) setTick((value) => value + 1)
+  }
+
+  if (!ready || loadedAgenda !== agendaId) return null
+  if (!meetingWide && !slide && !canUploadAgenda) return <p className="empty-note">이 안건에 발표 자료가 없습니다</p>
+  const showUpload = (meetingWide && chair) || canUploadAgenda
+  return (
+    <>
+      {showUpload ? (
+        <>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            hidden
+            onChange={(event) => void onFile(event)}
+          />
+          <div className="meeting-actions">
+            <button type="button" className="action" onClick={pickFile}>
+              {meetingWide ? (slide ? '다시 올리기(교체)' : '자료 올리기') : slide ? '다시 올리기(교체)' : '이 안건 자료 올리기'}
+            </button>
+          </div>
+        </>
+      ) : null}
+      {slide ? <PdfViewer meetingId={meetingId} slide={slide} chair={chair} hideClose onClose={() => {}} /> : null}
+    </>
+  )
 }
 
 function TranscriptView({ texts }: { texts: string[] }) {

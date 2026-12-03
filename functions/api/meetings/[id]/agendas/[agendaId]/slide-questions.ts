@@ -53,6 +53,10 @@ function readPage(value: unknown) {
   return page
 }
 
+function storedAgendaId(agendaId: string) {
+  return agendaId === 'all' ? '' : agendaId
+}
+
 function view(row: QuestionRow, member: MemberRecord, writable: boolean) {
   return {
     id: row.id,
@@ -77,10 +81,11 @@ export const onRequestGet = async (context: {
   const member = await activeMember(context.env, context.request)
   if (!member) return json(null, 403)
   const meetingId = routeParam(context.params, 'id')
-  const agendaId = routeParam(context.params, 'agendaId')
-  if (!meetingId || !agendaId) return json(null, 400)
+  const routeAgenda = routeParam(context.params, 'agendaId')
+  if (!meetingId || !routeAgenda) return json(null, 400)
+  const agendaId = storedAgendaId(routeAgenda)
   if (!(await meetingExists(context.env, meetingId))) return json(null, 404)
-  if (!(await agendaOf(context.env, meetingId, agendaId))) return json(null, 404)
+  if (agendaId !== '' && !(await agendaOf(context.env, meetingId, agendaId))) return json(null, 404)
   const meeting = await context.env.DB.prepare(`SELECT status FROM meetings WHERE id = ?`)
     .bind(meetingId)
     .first<{ status: string }>()
@@ -111,11 +116,12 @@ export const onRequestPost = async (context: {
   params: { id?: string | string[]; agendaId?: string | string[] }
 }): Promise<Response> => {
   const meetingId = routeParam(context.params, 'id')
-  const agendaId = routeParam(context.params, 'agendaId')
-  if (!meetingId || !agendaId) return json(null, 400)
+  const routeAgenda = routeParam(context.params, 'agendaId')
+  if (!meetingId || !routeAgenda) return json(null, 400)
+  const agendaId = storedAgendaId(routeAgenda)
   const member = await openMember(context.env, context.request, meetingId)
   if (member instanceof Response) return member
-  if (!(await agendaOf(context.env, meetingId, agendaId))) return json(null, 404)
+  if (agendaId !== '' && !(await agendaOf(context.env, meetingId, agendaId))) return json(null, 404)
   const record = await readRecord(context.request)
   const content = record ? trimmed(record, 'content') : ''
   const slideId = record ? trimmed(record, 'slide_id') : ''
