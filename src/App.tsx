@@ -13,13 +13,13 @@ const sectionLead: Record<(typeof sections)[number], string> = {
 
 const slideUploadHint =
   "PDF 파일만 올릴 수 있습니다(50MB 이하). 파워포인트는 'PDF로 저장' 후 올려 주세요. 올리면 모든 위원이 여기서 보고 쪽마다 질문할 수 있습니다."
-const slideQuestionHint = '지금 보는 쪽에 질문을 남기면 발표자가 답합니다.'
+const slideQuestionHint = '지금 보는 쪽에 질문을 남기면 발표자가 답합니다. (회의 전체 자료는 대표가 답합니다)'
 const proposalHint =
   '제안하면 대표가 확인해 회의 안건으로 채택합니다. 채택되면 제안하신 분이 발표자가 되어 자료를 올릴 수 있습니다.'
 
 type Section = (typeof sections)[number] | '위원' | '전략'
 type ThemeName = 'dark' | 'light'
-type Gate = 'loading' | 'denied' | 'ready'
+type Gate = 'loading' | 'denied' | 'pending' | 'ready'
 type JoinView = 'loading' | 'invalid' | 'form' | 'waiting' | 'active' | 'blocked'
 type PendingPerson = { email: string; name: string; phone: string | null }
 type ListedMember = { email: string; name: string; role: string; status: string }
@@ -849,8 +849,12 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
       })
       .then((member) => {
         if (cancelled) return
-        if (!member || member.status !== 'active') {
+        if (!member || (member.status !== 'active' && member.status !== 'pending')) {
           setGate('denied')
+          return
+        }
+        if (member.status === 'pending') {
+          setGate('pending')
           return
         }
         setName(member.name)
@@ -891,6 +895,14 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
     return (
       <main className="denied">
         <p>초대 링크로 먼저 가입해야 이용할 수 있습니다. 초대 링크는 대표에게 요청해 주세요.</p>
+      </main>
+    )
+  }
+
+  if (gate === 'pending') {
+    return (
+      <main className="denied">
+        <p>가입 신청이 접수되었습니다. 대표가 승인하면 이 주소로 다시 들어오실 수 있습니다.</p>
       </main>
     )
   }
