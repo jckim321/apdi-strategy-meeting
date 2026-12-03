@@ -3602,17 +3602,29 @@ function PdfViewer({
   chair,
   onClose,
   hideClose = false,
+  uploadLabel = null,
+  onUpload,
 }: {
   meetingId: string
   slide: SlideItem
   chair: boolean
   onClose: () => void
   hideClose?: boolean
+  uploadLabel?: string | null
+  onUpload?: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const pageFrameRef = useRef<HTMLDivElement>(null)
+  const slotRef = useRef<HTMLDivElement>(null)
+  const panRef = useRef({ x: 0, y: 0 })
+  const zoomRef = useRef(1)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(0)
+  const [zoomStep, setZoomStep] = useState(0)
+  const [full, setFull] = useState(false)
+  const zoom = 1 + zoomStep * 0.25
+  zoomRef.current = zoom
   const [questionData, setQuestionData] = useState<SlideQuestionList | null>(null)
   const [asking, setAsking] = useState(false)
   const [draft, setDraft] = useState('')
@@ -3624,6 +3636,9 @@ function PdfViewer({
   useEffect(() => {
     let cancelled = false
     let loaded: PDFDocumentProxy | null = null
+    setZoomStep(0)
+    setFull(false)
+    panRef.current = { x: 0, y: 0 }
     fetch(`/api/meetings/${meetingId}/slides/${slide.id}`, { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) throw new Error('pdf')
@@ -3653,23 +3668,58 @@ function PdfViewer({
   }, [meetingId, slide.id])
 
   useEffect(() => {
+    if (!full) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [full])
+
+  useEffect(() => {
     const canvas = canvasRef.current
-    const frame = canvas?.parentElement
-    if (!doc || !canvas || !frame) return
+    const frame = pageFrameRef.current
+    const slot = slotRef.current
+    if (!doc || !canvas || !frame || !slot) return
     let cancelled = false
     let task: { cancel: () => void } | null = null
+    panRef.current = { x: 0, y: 0 }
     const draw = () => {
-      const width = frame.clientWidth || 320
+      const area = full ? slot.parentElement ?? slot : slot
+      const maxWidth = area.clientWidth || frame.clientWidth || 320
+      const maxHeight = area.clientHeight || window.innerHeight
       void doc.getPage(page).then((pdfPage) => {
         if (cancelled) return
         task?.cancel()
         const ratio = window.devicePixelRatio || 1
         const base = pdfPage.getViewport({ scale: 1 })
-        const viewport = pdfPage.getViewport({ scale: (width / base.width) * ratio })
+        const phoneLandscape = !full && window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches
+        const widthFit = maxWidth / base.width
+        const fitBase = full
+          ? Math.min(widthFit, (maxHeight > 40 ? maxHeight : window.innerHeight) / base.height)
+          : phoneLandscape
+            ? Math.min(widthFit, window.innerHeight / base.height)
+            : widthFit
+        const frameW = base.width * fitBase
+        const frameH = base.height * fitBase
+        const cssWidth = frameW * zoom
+        const cssHeight = frameH * zoom
+        const maxX = Math.min(0, frameW - cssWidth)
+        const maxY = Math.min(0, frameH - cssHeight)
+        panRef.current = {
+          x: Math.min(0, Math.max(maxX, panRef.current.x)),
+          y: Math.min(0, Math.max(maxY, panRef.current.y)),
+        }
+        const viewport = pdfPage.getViewport({ scale: fitBase * zoom * ratio })
         canvas.width = Math.floor(viewport.width)
         canvas.height = Math.floor(viewport.height)
-        canvas.style.width = `${width}px`
-        canvas.style.height = `${Math.floor(viewport.height / ratio)}px`
+        frame.style.boxSizing = 'content-box'
+        frame.style.width = `${frameW}px`
+        frame.style.height = `${frameH}px`
+        canvas.style.width = `${cssWidth}px`
+        canvas.style.height = `${cssHeight}px`
+        canvas.style.maxWidth = zoom > 1 ? 'none' : ''
+        canvas.style.transform = `translate(${panRef.current.x}px, ${panRef.current.y}px)`
         const renderTask = pdfPage.render({ canvas, viewport })
         task = renderTask
         void renderTask.promise.catch(() => {})
@@ -3677,13 +3727,130 @@ function PdfViewer({
     }
     draw()
     const observer = new ResizeObserver(draw)
-    observer.observe(frame)
+    observer.observe(slot)
+    window.addEventListener('resize', draw)
     return () => {
       cancelled = true
       task?.cancel()
       observer.disconnect()
+      window.removeEventListener('resize', draw)
     }
-  }, [doc, page])
+  }, [doc, page, zoom, full])
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return
+      }
+      event.preventDefault()
+      if (event.key === 'ArrowLeft') setPage((current) => Math.max(1, current - 1))
+      else setPage((current) => (pageCount > 0 ? Math.min(pageCount, current + 1) : current))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pageCount])
+
+  useEffect(() => {
+    const found = full ? slotRef.current : pageFrameRef.current
+    if (!found) return
+    const target = found
+    let startX = 0
+    let startY = 0
+    let originX = 0
+    let originY = 0
+    let active = false
+    let panning = false
+    function movePan(x: number, y: number) {
+      const frame = pageFrameRef.current
+      const canvas = canvasRef.current
+      if (!frame || !canvas) return
+      const maxX = Math.min(0, frame.clientWidth - canvas.clientWidth)
+      const maxY = Math.min(0, frame.clientHeight - canvas.clientHeight)
+      const next = { x: Math.min(0, Math.max(maxX, x)), y: Math.min(0, Math.max(maxY, y)) }
+      panRef.current = next
+      canvas.style.transform = `translate(${next.x}px, ${next.y}px)`
+    }
+    function onStart(event: TouchEvent) {
+      if (event.touches.length !== 1) {
+        active = false
+        return
+      }
+      active = true
+      panning = false
+      startX = event.touches[0].clientX
+      startY = event.touches[0].clientY
+      originX = panRef.current.x
+      originY = panRef.current.y
+    }
+    function onMove(event: TouchEvent) {
+      if (!active || zoomRef.current <= 1) return
+      const touch = event.touches[0]
+      if (!touch) return
+      const dx = touch.clientX - startX
+      const dy = touch.clientY - startY
+      if (!panning && Math.hypot(dx, dy) < 4) return
+      panning = true
+      movePan(originX + dx, originY + dy)
+      event.preventDefault()
+    }
+    function onEnd(event: TouchEvent) {
+      if (!active) return
+      active = false
+      if (zoomRef.current > 1 || panning) return
+      const touch = event.changedTouches[0]
+      if (!touch) return
+      const dx = touch.clientX - startX
+      const dy = touch.clientY - startY
+      if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return
+      if (dx < 0) setPage((current) => (pageCount > 0 ? Math.min(pageCount, current + 1) : current))
+      else setPage((current) => Math.max(1, current - 1))
+    }
+    function onCancel() {
+      active = false
+    }
+    function onPointerDown(event: PointerEvent) {
+      if (event.pointerType === 'touch' || zoomRef.current <= 1 || event.button !== 0) return
+      active = true
+      panning = true
+      startX = event.clientX
+      startY = event.clientY
+      originX = panRef.current.x
+      originY = panRef.current.y
+      target.setPointerCapture(event.pointerId)
+    }
+    function onPointerMove(event: PointerEvent) {
+      if (!active || event.pointerType === 'touch' || zoomRef.current <= 1) return
+      movePan(originX + event.clientX - startX, originY + event.clientY - startY)
+    }
+    function onPointerUp(event: PointerEvent) {
+      if (event.pointerType === 'touch') return
+      active = false
+    }
+    target.addEventListener('touchstart', onStart, { passive: true })
+    target.addEventListener('touchmove', onMove, { passive: false })
+    target.addEventListener('touchend', onEnd)
+    target.addEventListener('touchcancel', onCancel)
+    target.addEventListener('pointerdown', onPointerDown)
+    target.addEventListener('pointermove', onPointerMove)
+    target.addEventListener('pointerup', onPointerUp)
+    target.addEventListener('pointercancel', onPointerUp)
+    return () => {
+      target.removeEventListener('touchstart', onStart)
+      target.removeEventListener('touchmove', onMove)
+      target.removeEventListener('touchend', onEnd)
+      target.removeEventListener('touchcancel', onCancel)
+      target.removeEventListener('pointerdown', onPointerDown)
+      target.removeEventListener('pointermove', onPointerMove)
+      target.removeEventListener('pointerup', onPointerUp)
+      target.removeEventListener('pointercancel', onPointerUp)
+    }
+  }, [pageCount, full])
 
   const questionAgenda = slide.agenda_id === '' ? 'all' : slide.agenda_id
 
@@ -3870,13 +4037,18 @@ function PdfViewer({
   }
 
   return (
-    <div className="viewer">
-      <div className="meeting-actions">
-        {hideClose ? null : (
+    <div className={full ? 'viewer viewer-full' : 'viewer'}>
+      <div className="viewer-actions">
+        {!full && uploadLabel && onUpload ? (
+          <button type="button" className="action" onClick={onUpload}>
+            {uploadLabel}
+          </button>
+        ) : null}
+        {!full && !hideClose ? (
           <button type="button" className="action secondary" onClick={onClose}>
             닫기
           </button>
-        )}
+        ) : null}
         <button
           type="button"
           className="action secondary"
@@ -3893,18 +4065,62 @@ function PdfViewer({
         >
           다음
         </button>
-        {canWrite ? (
+        <button
+          type="button"
+          className="action secondary"
+          disabled={zoomStep >= 8}
+          onClick={() => {
+            panRef.current = { x: 0, y: 0 }
+            setZoomStep((current) => Math.min(8, current + 1))
+          }}
+        >
+          확대
+        </button>
+        <button
+          type="button"
+          className="action secondary"
+          disabled={zoomStep <= 0}
+          onClick={() => {
+            panRef.current = { x: 0, y: 0 }
+            setZoomStep((current) => Math.max(0, current - 1))
+          }}
+        >
+          축소
+        </button>
+        <button
+          type="button"
+          className="action secondary"
+          disabled={zoomStep <= 0}
+          onClick={() => {
+            panRef.current = { x: 0, y: 0 }
+            setZoomStep(0)
+          }}
+        >
+          맞춤
+        </button>
+        {!full && canWrite ? (
           <button type="button" className="action" onClick={() => setAsking((value) => !value)}>
             이 페이지에 질문
           </button>
         ) : null}
-        {chair ? (
+        {!full && chair ? (
           <button type="button" className="action" onClick={() => void download()}>
             내려받기
           </button>
         ) : null}
+        <button
+          type="button"
+          className="action secondary"
+          onClick={() => {
+            panRef.current = { x: 0, y: 0 }
+            setZoomStep(0)
+            setFull((current) => !current)
+          }}
+        >
+          {full ? '전체화면 끄기' : '전체화면'}
+        </button>
       </div>
-      {canWrite && asking ? (
+      {!full && canWrite && asking ? (
         <form className="meeting-form" onSubmit={(event) => void ask(event)}>
           <label>
             질문
@@ -3915,7 +4131,7 @@ function PdfViewer({
           </button>
         </form>
       ) : null}
-      {questionChips.length > 0 ? (
+      {!full && questionChips.length > 0 ? (
         <div className="q-chips">
           <span>질문 있는 페이지</span>
           {questionChips.map(([pageNo, count]) => (
@@ -3926,21 +4142,29 @@ function PdfViewer({
         </div>
       ) : null}
       <div className="viewer-stage">
-        <div>
-          <p className="viewer-page-no">
-            {pageCount ? `${page} / ${pageCount}` : ''}
-            {pageCount && pageQuestions > 0 ? <span className="q-badge">{formatGrouped(pageQuestions)}</span> : null}
-          </p>
-          <div className="viewer-page">
+        <div className="viewer-fit" ref={slotRef}>
+          {full ? null : (
+            <p className="viewer-page-no">
+              {pageCount ? `${page} / ${pageCount}` : ''}
+              {pageCount && pageQuestions > 0 ? <span className="q-badge">{formatGrouped(pageQuestions)}</span> : null}
+            </p>
+          )}
+          <div
+            className="viewer-page"
+            ref={pageFrameRef}
+            style={{ touchAction: zoom > 1 ? 'none' : 'pan-y', cursor: zoom > 1 ? 'grab' : undefined }}
+          >
             <canvas ref={canvasRef} />
           </div>
         </div>
-        <div className="q-list">
-          {currentQuestions.length === 0 ? <p className="empty-note">이 페이지에 질문이 없습니다</p> : null}
-          {currentQuestions.map((item) => questionCard(item, false))}
-          {olderQuestions.length > 0 ? <p className="q-old-label">이전 자료의 질문</p> : null}
-          {olderQuestions.map((item) => questionCard(item, true))}
-        </div>
+        {full ? null : (
+          <div className="q-list">
+            {currentQuestions.length === 0 ? <p className="empty-note">이 페이지에 질문이 없습니다</p> : null}
+            {currentQuestions.map((item) => questionCard(item, false))}
+            {olderQuestions.length > 0 ? <p className="q-old-label">이전 자료의 질문</p> : null}
+            {olderQuestions.map((item) => questionCard(item, true))}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -4939,25 +5163,44 @@ function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaI
   if (!ready || loadedAgenda !== agendaId) return null
   if (!meetingWide && !slide && !canUploadAgenda) return <p className="empty-note">이 안건에 발표 자료가 없습니다</p>
   const showUpload = (meetingWide && chair) || canUploadAgenda
+  const uploadLabel = !showUpload
+    ? null
+    : meetingWide
+      ? slide
+        ? '다시 올리기(교체)'
+        : '자료 올리기'
+      : slide
+        ? '다시 올리기(교체)'
+        : '이 안건 자료 올리기'
   return (
     <>
       {showUpload ? (
-        <>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            hidden
-            onChange={(event) => void onFile(event)}
-          />
-          <div className="meeting-actions">
-            <button type="button" className="action" onClick={pickFile}>
-              {meetingWide ? (slide ? '다시 올리기(교체)' : '자료 올리기') : slide ? '다시 올리기(교체)' : '이 안건 자료 올리기'}
-            </button>
-          </div>
-        </>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          hidden
+          onChange={(event) => void onFile(event)}
+        />
       ) : null}
-      {slide ? <PdfViewer meetingId={meetingId} slide={slide} chair={chair} hideClose onClose={() => {}} /> : null}
+      {showUpload && !slide ? (
+        <div className="viewer-actions">
+          <button type="button" className="action" onClick={pickFile}>
+            {uploadLabel}
+          </button>
+        </div>
+      ) : null}
+      {slide ? (
+        <PdfViewer
+          meetingId={meetingId}
+          slide={slide}
+          chair={chair}
+          hideClose
+          onClose={() => {}}
+          uploadLabel={showUpload ? uploadLabel : null}
+          onUpload={pickFile}
+        />
+      ) : null}
     </>
   )
 }

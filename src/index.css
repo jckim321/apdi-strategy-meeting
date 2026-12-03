@@ -681,18 +681,58 @@ li,
   gap: 12px;
 }
 
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .viewer-page {
-  width: 100%;
-  overflow: auto;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
+  line-height: 0;
 }
 
 .viewer-page canvas {
   display: block;
   max-width: 100%;
-  height: auto;
+}
+
+.viewer-full {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  box-sizing: border-box;
+  background: #000;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.viewer-full .viewer-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.viewer-full .viewer-fit {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.viewer-full .viewer-page {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .viewer-stage {
