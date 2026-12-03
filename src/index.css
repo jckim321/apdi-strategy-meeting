@@ -348,6 +348,13 @@ li,
   line-height: 1.5;
 }
 
+.join-hint {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 .join form {
   display: flex;
   flex-direction: column;
@@ -431,6 +438,29 @@ li,
   margin: 0;
   min-width: 0;
   font-size: 1.35rem;
+}
+
+.screen-lead {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.viewer-actions .screen-lead {
+  margin: 0;
+}
+
+.viewer-pair {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.proposal-box > .screen-lead {
+  margin-bottom: 12px;
 }
 
 .screen-tools,

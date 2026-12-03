@@ -3,6 +3,20 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 
 const sections = ['홈', '회의', '일정', '실행', '참여'] as const
 
+const sectionLead: Record<(typeof sections)[number], string> = {
+  홈: '다음 회의와 해야 할 일, 4대 지표 현황을 한눈에 봅니다.',
+  회의: '회의를 열면 안건별 발표 자료·사전 의견·회의록을 볼 수 있습니다.',
+  일정: '연간 행사와 회의 일정입니다. 월·연간 보기를 바꿀 수 있습니다.',
+  실행: '회의에서 정한 결정과 해야 할 일을 담당·기한별로 봅니다.',
+  참여: '안건 제안과 의견, 아이디어를 남기는 곳입니다.',
+}
+
+const slideUploadHint =
+  "PDF 파일만 올릴 수 있습니다(50MB 이하). 파워포인트는 'PDF로 저장' 후 올려 주세요. 올리면 모든 위원이 여기서 보고 쪽마다 질문할 수 있습니다."
+const slideQuestionHint = '지금 보는 쪽에 질문을 남기면 발표자가 답합니다.'
+const proposalHint =
+  '제안하면 대표가 확인해 회의 안건으로 채택합니다. 채택되면 제안하신 분이 발표자가 되어 자료를 올릴 수 있습니다.'
+
 type Section = (typeof sections)[number] | '위원' | '전략'
 type ThemeName = 'dark' | 'light'
 type Gate = 'loading' | 'denied' | 'ready'
@@ -294,7 +308,7 @@ function ThemeSwitch({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: Th
 }
 
 const joinNotice =
-  '카카오톡에서 여셨다면 오른쪽 위 메뉴 → 다른 브라우저로 열기 후 홈 화면에 추가해 주세요.'
+  '카카오톡에서 여셨다면 오른쪽 위 메뉴 → 다른 브라우저로 열기 후 홈 화면에 추가해 주세요. 아이폰은 Safari에서 공유 → 홈 화면에 추가'
 
 function isJoinPath() {
   const path = window.location.pathname
@@ -512,6 +526,7 @@ function CommandHome({
           <h1>
             {greetingFor(now)}, {name}님
           </h1>
+          <p className="screen-lead">{sectionLead.홈}</p>
         </div>
         <div className="head-tools">
           <p className="now">{clockLabel(now)}</p>
@@ -875,7 +890,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
   if (gate === 'denied') {
     return (
       <main className="denied">
-        <p>초대받은 분만 이용할 수 있습니다</p>
+        <p>초대 링크로 먼저 가입해야 이용할 수 있습니다. 초대 링크는 대표에게 요청해 주세요.</p>
       </main>
     )
   }
@@ -987,7 +1002,14 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
         ) : (
           <>
             <div className="screen-head">
-              <h1>{section === '위원' ? '위원 관리' : section}</h1>
+              {section === '실행' || section === '참여' ? (
+                <div>
+                  <h1>{section}</h1>
+                  <p className="screen-lead">{sectionLead[section]}</p>
+                </div>
+              ) : (
+                <h1>{section === '위원' ? '위원 관리' : section}</h1>
+              )}
               <ThemeSwitch theme={theme} onTheme={onTheme} />
             </div>
             {section === '위원' ? (
@@ -2420,6 +2442,7 @@ function ProposalBox({ chair }: { chair: boolean }) {
 
   return (
     <div className="proposal-box">
+      <p className="screen-lead">{proposalHint}</p>
       <div className="tabs">
         <button type="button" aria-current={status === 'open' ? 'page' : undefined} onClick={() => setStatus('open')}>
           진행 중
@@ -2844,7 +2867,10 @@ function Meetings({
         ) : (
           <div className="meeting">
             <div className="screen-head">
-              <h1>회의</h1>
+              <div>
+                <h1>회의</h1>
+                <p className="screen-lead">{sectionLead.회의}</p>
+              </div>
               <div className="screen-tools">
                 {chair ? (
                   <button type="button" className="action small" onClick={startCreate}>
@@ -2890,7 +2916,10 @@ function Meetings({
   return (
     <div className="schedule">
       <div className="screen-head">
-        <h1>일정</h1>
+        <div>
+          <h1>일정</h1>
+          <p className="screen-lead">{sectionLead.일정}</p>
+        </div>
         <div className="screen-tools">
           {chair ? (
             <button
@@ -3147,6 +3176,7 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
   const [items, setItems] = useState<AgendaItem[]>([])
   const [uploadIds, setUploadIds] = useState<string[]>([])
   const [slideAgendaIds, setSlideAgendaIds] = useState<string[]>([])
+  const [slidesReady, setSlidesReady] = useState(false)
   const [people, setPeople] = useState<ListedMember[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -3175,6 +3205,7 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
 
   useEffect(() => {
     let cancelled = false
+    setSlidesReady(false)
     fetch(`/api/meetings/${meetingId}/agendas`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as AgendaItem[]) : []))
       .then((rows) => {
@@ -3184,9 +3215,13 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
     fetch(`/api/meetings/${meetingId}/slides`, { cache: 'no-store' })
       .then(async (res) => (res.ok ? ((await res.json()) as SlideList) : null))
       .then((data) => {
-        if (!cancelled && data) rememberSlides(data)
+        if (cancelled) return
+        if (data) rememberSlides(data)
+        setSlidesReady(true)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setSlidesReady(true)
+      })
     return () => {
       cancelled = true
     }
@@ -3388,6 +3423,9 @@ function Agendas({ meetingId, chair }: { meetingId: string; chair: boolean }) {
                     </button>
                   ) : null}
                 </div>
+              ) : null}
+              {slidesReady && !uploadIds.includes(item.id) ? (
+                <p className="screen-lead">이 안건 발표자가 자료를 올립니다</p>
               ) : null}
             </>
           )}
@@ -4099,9 +4137,12 @@ function PdfViewer({
           맞춤
         </button>
         {!full && canWrite ? (
-          <button type="button" className="action" onClick={() => setAsking((value) => !value)}>
-            이 페이지에 질문
-          </button>
+          <span className="viewer-pair">
+            <button type="button" className="action" onClick={() => setAsking((value) => !value)}>
+              이 페이지에 질문
+            </button>
+            <span className="screen-lead">{slideQuestionHint}</span>
+          </span>
         ) : null}
         {!full && chair ? (
           <button type="button" className="action" onClick={() => void download()}>
@@ -4120,6 +4161,7 @@ function PdfViewer({
           {full ? '전체화면 끄기' : '전체화면'}
         </button>
       </div>
+      {!full && uploadLabel && onUpload ? <p className="screen-lead">{slideUploadHint}</p> : null}
       {!full && canWrite && asking ? (
         <form className="meeting-form" onSubmit={(event) => void ask(event)}>
           <label>
@@ -5184,11 +5226,14 @@ function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaI
         />
       ) : null}
       {showUpload && !slide ? (
-        <div className="viewer-actions">
-          <button type="button" className="action" onClick={pickFile}>
-            {uploadLabel}
-          </button>
-        </div>
+        <>
+          <div className="viewer-actions">
+            <button type="button" className="action" onClick={pickFile}>
+              {uploadLabel}
+            </button>
+          </div>
+          <p className="screen-lead">{slideUploadHint}</p>
+        </>
       ) : null}
       {slide ? (
         <PdfViewer
@@ -8713,9 +8758,17 @@ function JoinPage({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: Theme
     <main className="join">
       <p className="notice">{joinNotice}</p>
       {view === 'waiting' ? (
-        <p className="pending">승인 대기 중입니다</p>
+        <>
+          <p className="pending">승인 대기 중입니다</p>
+          <p>가입 신청이 접수되었습니다. 대표가 승인하면 이 주소로 다시 들어오실 수 있습니다. 승인 전에는 다른 화면을 볼 수 없습니다.</p>
+        </>
       ) : view === 'form' ? (
-        <form onSubmit={(event) => void submit(event)}>
+        <>
+          <p className="join-hint">
+            이메일로 온 인증번호로 로그인한 뒤, 이름과 연락처를 적고 '가입 신청'을 눌러 주세요. 대표가 확인해 승인하면 같은
+            이메일로 다시 접속해 이용할 수 있습니다.
+          </p>
+          <form onSubmit={(event) => void submit(event)}>
           <label>
             이름
             <input value={name} onChange={(event) => setName(event.target.value)} required />
@@ -8728,8 +8781,9 @@ function JoinPage({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: Theme
             가입 신청
           </button>
         </form>
+        </>
       ) : (
-        <p className="pending">초대받은 분만 이용할 수 있습니다</p>
+        <p className="pending">초대 링크로 먼저 가입해야 이용할 수 있습니다. 초대 링크는 대표에게 요청해 주세요.</p>
       )}
     </main>
   )
