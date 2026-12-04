@@ -81,7 +81,14 @@ type HomeData = {
   bsc_has_target?: boolean
   shared_strategy?: {
     metrics: { name: string; rate: number | null }[]
-    events: { title: string; start_date: string; end_date: string | null; progress: number | null }[]
+    events: {
+      title: string
+      start_date: string
+      end_date: string | null
+      progress: number | null
+      key_plan: number
+      plan_status: string
+    }[]
   }
 }
 type EvalAgenda = { id: string; title: string }
@@ -1741,6 +1748,8 @@ type ScheduleEvent = {
   progress: number | null
   shared?: number
   hidden?: number
+  key_plan?: number
+  plan_status?: string
 }
 
 function monthCells(year: number, month: number) {
@@ -1821,6 +1830,8 @@ function EventDrawer({
   const [perspective, setPerspective] = useState(item?.perspective ?? presetPerspective)
   const [progress, setProgress] = useState(item?.progress == null ? '0' : String(item.progress))
   const [hidden, setHidden] = useState(item?.hidden === 1)
+  const [keyPlan, setKeyPlan] = useState(item?.key_plan === 1)
+  const [planStatus, setPlanStatus] = useState(item?.plan_status === 'proposed' ? 'proposed' : 'confirmed')
   const [busy, setBusy] = useState(false)
   const editing = item?.id ?? null
 
@@ -1840,6 +1851,8 @@ function EventDrawer({
         perspective: perspective || null,
         progress: Number(progress),
         hidden: hidden ? 1 : 0,
+        key_plan: keyPlan ? 1 : 0,
+        plan_status: planStatus,
       }
       const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
         method: editing ? 'PUT' : 'POST',
@@ -1899,10 +1912,23 @@ function EventDrawer({
           매년 반복
         </label>
         {locked ? null : (
-          <label className="cal-check">
-            <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
-            위원에게 숨김
-          </label>
+          <>
+            <label className="cal-check">
+              <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
+              위원에게 숨김
+            </label>
+            <label className="cal-check">
+              <input type="checkbox" checked={keyPlan} onChange={(event) => setKeyPlan(event.target.checked)} />
+              연간 주요활동계획에 표시
+            </label>
+            <label>
+              상태
+              <select value={planStatus} onChange={(event) => setPlanStatus(event.target.value === 'proposed' ? 'proposed' : 'confirmed')}>
+                <option value="confirmed">확정</option>
+                <option value="proposed">제안</option>
+              </select>
+            </label>
+          </>
         )}
         {locked ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
         <label className="cal-progress">
@@ -2020,7 +2046,7 @@ function CalendarBoard({
   }
 
   function marksFor(day: string) {
-    const marks: { key: string; label: string; tone: string; hidden: boolean; go: () => void }[] = []
+    const marks: { key: string; label: string; tone: string; hidden: boolean; keyPlan: boolean; go: () => void }[] = []
     for (const meeting of meetings) {
       if (meetingDay(meeting.starts_at) !== day) continue
       marks.push({
@@ -2028,6 +2054,7 @@ function CalendarBoard({
         label: meeting.title,
         tone: 'tone-meeting',
         hidden: false,
+        keyPlan: false,
         go: () => onOpenMeeting(meeting.id),
       })
     }
@@ -2038,6 +2065,7 @@ function CalendarBoard({
         label: `과제 기한 ${formatGrouped(due)}건`,
         tone: 'tone-due',
         hidden: false,
+        keyPlan: false,
         go: onExecution,
       })
     }
@@ -2048,6 +2076,7 @@ function CalendarBoard({
         label: item.title,
         tone: eventTone(item.category),
         hidden: item.hidden === 1,
+        keyPlan: chair && item.key_plan === 1,
         go: () => beginEvent(item, day, !chair),
       })
     }
@@ -2063,12 +2092,13 @@ function CalendarBoard({
         label: meeting.title,
         tone: 'tone-meeting',
         hidden: false,
+        keyPlan: false,
         go: () => onOpenMeeting(meeting.id),
       })),
     ...events.flatMap((item) => {
       const day = nextEventDay(item, today)
       if (!day) return []
-      return [{ key: item.id, day, label: item.title, tone: eventTone(item.category), hidden: item.hidden === 1, go: () => beginEvent(item, day, !chair) }]
+      return [{ key: item.id, day, label: item.title, tone: eventTone(item.category), hidden: item.hidden === 1, keyPlan: chair && item.key_plan === 1, go: () => beginEvent(item, day, !chair) }]
     }),
     ...[...dues.entries()]
       .filter(([day]) => day >= today)
@@ -2078,6 +2108,7 @@ function CalendarBoard({
         label: `과제 기한 ${formatGrouped(count)}건`,
         tone: 'tone-due',
         hidden: false,
+        keyPlan: false,
         go: onExecution,
       })),
   ]
@@ -2085,7 +2116,7 @@ function CalendarBoard({
     .slice(0, 5)
 
   function weekBars(days: Array<string | null>) {
-    const defs: Array<{ key: string; label: string; tone: string; hidden: boolean; go: () => void; hit: (day: string) => boolean }> = []
+    const defs: Array<{ key: string; label: string; tone: string; hidden: boolean; keyPlan: boolean; go: () => void; hit: (day: string) => boolean }> = []
     for (const meeting of meetings) {
       const day = meetingDay(meeting.starts_at)
       if (!days.includes(day)) continue
@@ -2094,6 +2125,7 @@ function CalendarBoard({
         label: meeting.title,
         tone: 'tone-meeting',
         hidden: false,
+        keyPlan: false,
         go: () => onOpenMeeting(meeting.id),
         hit: (value) => value === day,
       })
@@ -2107,6 +2139,7 @@ function CalendarBoard({
           label: `과제 기한 ${formatGrouped(due)}건`,
           tone: 'tone-due',
           hidden: false,
+          keyPlan: false,
           go: onExecution,
           hit: (value) => value === day,
         })
@@ -2119,6 +2152,7 @@ function CalendarBoard({
         label: item.title,
         tone: eventTone(item.category),
         hidden: item.hidden === 1,
+        keyPlan: chair && item.key_plan === 1,
         go: () => beginEvent(item, days.find((day) => day != null && eventOn(item, day)) ?? item.start_date, !chair),
         hit: (value) => eventOn(item, value),
       })
@@ -2133,7 +2167,7 @@ function CalendarBoard({
             end = index
           }
         })
-        return { key: def.key, label: def.label, tone: def.tone, hidden: def.hidden, go: def.go, start, end, lane: 0 }
+        return { key: def.key, label: def.label, tone: def.tone, hidden: def.hidden, keyPlan: def.keyPlan, go: def.go, start, end, lane: 0 }
       })
       .filter((bar) => bar.start >= 0)
     bars.sort((a, b) => a.start - b.start || b.end - a.end)
@@ -2269,6 +2303,7 @@ function CalendarBoard({
                           <span style={{ maxWidth: `${100 / (bar.end - bar.start + 1)}%` }}>
                             {bar.label}
                             {bar.hidden ? <em className="hidden-mark">숨김</em> : null}
+                            {bar.keyPlan ? <em className="key-mark">주요</em> : null}
                           </span>
                         </button>
                       ))}
@@ -2285,6 +2320,7 @@ function CalendarBoard({
                   <button key={mark.key} type="button" className={mark.tone} onClick={mark.go}>
                     {mark.label}
                     {mark.hidden ? <em className="hidden-mark">숨김</em> : null}
+                    {mark.keyPlan ? <em className="key-mark">주요</em> : null}
                   </button>
                 ))}
               </div>
@@ -2298,6 +2334,7 @@ function CalendarBoard({
                 <span className="num">{item.day}</span>
                 {item.label}
                 {item.hidden ? <em className="hidden-mark">숨김</em> : null}
+                {item.keyPlan ? <em className="key-mark">주요</em> : null}
               </button>
             ))}
           </aside>
@@ -8187,6 +8224,7 @@ function Roadmap({
                         <span>
                           {bar.event.title}
                           {bar.event.hidden === 1 ? <em className="hidden-mark">숨김</em> : null}
+                          {!readOnly && bar.event.key_plan === 1 ? <em className="key-mark">주요</em> : null}
                         </span>
                       </button>
                     )

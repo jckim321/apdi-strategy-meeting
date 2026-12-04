@@ -16,6 +16,8 @@ type EventRow = {
   progress: number | null
   shared: number
   hidden: number
+  key_plan: number
+  plan_status: string
   created_by: string
   created_at: string
 }
@@ -45,6 +47,18 @@ function readHidden(value: unknown) {
   return undefined
 }
 
+function readKeyPlan(value: unknown) {
+  if (value === 1 || value === '1' || value === true) return 1
+  if (value == null || value === '' || value === 0 || value === '0' || value === false) return 0
+  return undefined
+}
+
+function readPlanStatus(value: unknown) {
+  if (value == null || value === '' || value === 'confirmed') return 'confirmed'
+  if (value === 'proposed') return 'proposed'
+  return undefined
+}
+
 function readProgress(value: unknown) {
   if (value == null || value === '') return null
   const number = typeof value === 'number' ? value : Number(value)
@@ -61,8 +75,11 @@ function readEvent(record: Record<string, unknown>) {
   const perspective = optionalPerspective(record.perspective)
   const progress = readProgress(record.progress)
   const hidden = readHidden(record.hidden)
+  const keyPlan = readKeyPlan(record.key_plan)
+  const planStatus = readPlanStatus(record.plan_status)
   if (!title || !categories.includes(category) || !start || end === undefined || repeat === undefined) return null
   if (perspective === undefined || progress === undefined || hidden === undefined) return null
+  if (keyPlan === undefined || planStatus === undefined) return null
   if (end && end < start) return null
   const optional = (key: string) => {
     const value = readText(record[key])
@@ -79,6 +96,8 @@ function readEvent(record: Record<string, unknown>) {
     perspective,
     progress,
     hidden,
+    key_plan: keyPlan,
+    plan_status: planStatus,
   }
 }
 
@@ -97,7 +116,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   if (!member) return json(null, 403)
   const rows = await context.env.DB.prepare(
     `SELECT id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress,
-            shared, hidden, created_by, created_at
+            shared, hidden, key_plan, plan_status, created_by, created_at
      FROM events
      ORDER BY start_date, rowid`,
   ).all<EventRow>()
@@ -116,6 +135,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
         repeat_yearly: Number(row.repeat_yearly),
         perspective: row.perspective,
         progress: row.progress == null ? null : Number(row.progress),
+        key_plan: Number(row.key_plan) === 1 ? 1 : 0,
+        plan_status: row.plan_status === 'proposed' ? 'proposed' : 'confirmed',
         ...(chair
           ? { shared: Number(row.shared) === 1 ? 1 : 0, hidden: Number(row.hidden) === 1 ? 1 : 0 }
           : {}),
@@ -133,8 +154,8 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   const id = crypto.randomUUID()
   await context.env.DB.prepare(
     `INSERT INTO events
-       (id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress, hidden, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress, hidden, key_plan, plan_status, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -148,6 +169,8 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
       input.perspective,
       input.progress == null ? null : String(input.progress),
       String(input.hidden),
+      String(input.key_plan),
+      input.plan_status,
       chair.email,
     )
     .run()

@@ -2998,7 +2998,8 @@ button.execution {
   margin: 0;
 }
 
-.hidden-mark {
+.hidden-mark,
+.key-mark {
   margin-left: 4px;
   font-size: 10px;
   font-style: normal;

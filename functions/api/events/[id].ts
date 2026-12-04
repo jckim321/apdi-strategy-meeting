@@ -33,6 +33,18 @@ function readHidden(value: unknown) {
   return undefined
 }
 
+function readKeyPlan(value: unknown) {
+  if (value === 1 || value === '1' || value === true) return 1
+  if (value == null || value === '' || value === 0 || value === '0' || value === false) return 0
+  return undefined
+}
+
+function readPlanStatus(value: unknown) {
+  if (value == null || value === '' || value === 'confirmed') return 'confirmed'
+  if (value === 'proposed') return 'proposed'
+  return undefined
+}
+
 function readProgress(value: unknown) {
   if (value == null || value === '') return null
   const number = typeof value === 'number' ? value : Number(value)
@@ -53,8 +65,11 @@ async function readBody(request: Request) {
     const perspective = optionalPerspective(record.perspective)
     const progress = readProgress(record.progress)
     const hidden = readHidden(record.hidden)
+    const keyPlan = readKeyPlan(record.key_plan)
+    const planStatus = readPlanStatus(record.plan_status)
     if (!title || !categories.includes(category) || !start || end === undefined || repeat === undefined) return null
     if (perspective === undefined || progress === undefined || hidden === undefined) return null
+    if (keyPlan === undefined || planStatus === undefined) return null
     if (end && end < start) return null
     const optional = (key: string) => {
       const value = readText(record[key])
@@ -71,6 +86,8 @@ async function readBody(request: Request) {
       perspective,
       progress,
       hidden,
+      key_plan: keyPlan,
+      plan_status: planStatus,
     }
   } catch {
     return null
@@ -93,7 +110,7 @@ export const onRequestPut = async (context: {
   await context.env.DB.prepare(
     `UPDATE events
      SET title = ?, category = ?, start_date = ?, end_date = ?, location = ?, memo = ?,
-         repeat_yearly = ?, perspective = ?, progress = ?, hidden = ?
+         repeat_yearly = ?, perspective = ?, progress = ?, hidden = ?, key_plan = ?, plan_status = ?
      WHERE id = ?`,
   )
     .bind(
@@ -107,6 +124,8 @@ export const onRequestPut = async (context: {
       input.perspective,
       input.progress == null ? null : String(input.progress),
       String(input.hidden),
+      String(input.key_plan),
+      input.plan_status,
       id,
     )
     .run()

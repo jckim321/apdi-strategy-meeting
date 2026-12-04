@@ -205,8 +205,15 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     })
   }
   const sharedEvents = await context.env.DB.prepare(
-    `SELECT title, start_date, end_date, progress FROM events WHERE shared = 1 AND hidden = 0 ORDER BY start_date, rowid`,
-  ).all<{ title: string; start_date: string; end_date: string | null; progress: number | null }>()
+    `SELECT title, start_date, end_date, progress, key_plan, plan_status FROM events WHERE shared = 1 AND hidden = 0 ORDER BY start_date, rowid`,
+  ).all<{
+    title: string
+    start_date: string
+    end_date: string | null
+    progress: number | null
+    key_plan: number
+    plan_status: string
+  }>()
   return json({
     ...common,
     bsc_year: bscYear,
@@ -222,6 +229,8 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
         start_date: row.start_date,
         end_date: row.end_date,
         progress: row.progress == null ? null : Number(row.progress),
+        key_plan: Number(row.key_plan) === 1 ? 1 : 0,
+        plan_status: row.plan_status === 'proposed' ? 'proposed' : 'confirmed',
       })),
     },
   })
