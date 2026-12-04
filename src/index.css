@@ -3177,10 +3177,25 @@ button.execution {
   max-width: 100%;
 }
 
+.roadmap-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
 .roadmap-scroll {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+}
+
+button.roadmap-label {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
 }
 
 .roadmap-sheet {

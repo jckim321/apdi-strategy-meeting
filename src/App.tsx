@@ -1794,6 +1794,152 @@ function eventTone(category: string) {
   return eventCategories.find((item) => item.key === category)?.tone ?? 'tone-other'
 }
 
+function EventDrawer({
+  item,
+  day,
+  presetPerspective = '',
+  locked,
+  chair,
+  onClose,
+  onDone,
+}: {
+  item: ScheduleEvent | null
+  day: string
+  presetPerspective?: string
+  locked: boolean
+  chair: boolean
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [title, setTitle] = useState(item?.title ?? '')
+  const [category, setCategory] = useState(item?.category ?? 'association')
+  const [start, setStart] = useState(item?.start_date ?? day)
+  const [end, setEnd] = useState(item?.end_date ?? '')
+  const [location, setLocation] = useState(item?.location ?? '')
+  const [memo, setMemo] = useState(item?.memo ?? '')
+  const [repeat, setRepeat] = useState(item?.repeat_yearly === 1)
+  const [perspective, setPerspective] = useState(item?.perspective ?? presetPerspective)
+  const [progress, setProgress] = useState(item?.progress == null ? '0' : String(item.progress))
+  const [hidden, setHidden] = useState(item?.hidden === 1)
+  const [busy, setBusy] = useState(false)
+  const editing = item?.id ?? null
+
+  async function saveEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (locked) return
+    setBusy(true)
+    try {
+      const body = {
+        title,
+        category,
+        start_date: start,
+        end_date: end || null,
+        location,
+        memo,
+        repeat_yearly: repeat ? 1 : 0,
+        perspective: perspective || null,
+        progress: Number(progress),
+        hidden: hidden ? 1 : 0,
+      }
+      const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
+        method: editing ? 'PUT' : 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) return
+      onDone()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeEvent() {
+    if (!editing) return
+    const res = await fetch(`/api/events/${editing}`, { method: 'DELETE', cache: 'no-store' })
+    if (!res.ok) return
+    onDone()
+  }
+
+  return (
+    <div className="cal-drawer" role="dialog" aria-label={editing ? '일정 수정' : '일정 추가'}>
+      <form className="meeting-form" onSubmit={(event) => void saveEvent(event)}>
+        <label>
+          제목
+          <input value={title} onChange={(event) => setTitle(event.target.value)} required disabled={locked} />
+        </label>
+        <label>
+          분류
+          <select value={category} onChange={(event) => setCategory(event.target.value)} disabled={locked}>
+            {eventCategories.map((item) => (
+              <option key={item.key} value={item.key}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          시작일
+          <input type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={locked} />
+        </label>
+        <label>
+          종료일
+          <input type="date" value={end} min={start} onChange={(event) => setEnd(event.target.value)} disabled={locked} />
+        </label>
+        <label>
+          장소
+          <input value={location} onChange={(event) => setLocation(event.target.value)} disabled={locked} />
+        </label>
+        <label>
+          메모
+          <textarea value={memo} onChange={(event) => setMemo(event.target.value)} disabled={locked} />
+        </label>
+        <label className="cal-check">
+          <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={locked} />
+          매년 반복
+        </label>
+        {locked ? null : (
+          <label className="cal-check">
+            <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
+            위원에게 숨김
+          </label>
+        )}
+        {locked ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
+        <label className="cal-progress">
+          진행률
+          <span className="cal-progress-row">
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Number(progress) || 0}
+              onChange={(event) => setProgress(event.target.value)}
+              disabled={locked}
+            />
+            <b className="num">{formatGrouped(Number(progress) || 0)}%</b>
+          </span>
+        </label>
+        <div className="meeting-actions">
+          {locked ? null : (
+            <button type="submit" className="action" disabled={busy}>
+              저장
+            </button>
+          )}
+          {editing && chair && !locked ? (
+            <button type="button" className="action secondary" onClick={() => void removeEvent()}>
+              삭제
+            </button>
+          ) : null}
+          <button type="button" className="action secondary" onClick={onClose}>
+            {locked ? '닫기' : '취소'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 function CalendarBoard({
   mode,
   chair,
@@ -1820,20 +1966,8 @@ function CalendarBoard({
   const [actions, setActions] = useState<DueAction[]>([])
   const [version, setVersion] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
-  const [readOnly, setReadOnly] = useState(false)
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [category, setCategory] = useState('association')
-  const [start, setStart] = useState('')
-  const [end, setEnd] = useState('')
-  const [location, setLocation] = useState('')
-  const [memo, setMemo] = useState('')
-  const [repeat, setRepeat] = useState(false)
-  const [perspective, setPerspective] = useState('')
-  const [progress, setProgress] = useState('')
-  const [hidden, setHidden] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [draftKey, setDraftKey] = useState(0)
+  const [draft, setDraft] = useState<{ item: ScheduleEvent | null; day: string; locked: boolean } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -1855,19 +1989,8 @@ function CalendarBoard({
   }, [version])
 
   function beginEvent(item: ScheduleEvent | null, day: string, locked: boolean) {
-    setOpen(true)
-    setEditing(item?.id ?? null)
-    setReadOnly(locked)
-    setTitle(item?.title ?? '')
-    setCategory(item?.category ?? 'association')
-    setStart(item?.start_date ?? day)
-    setEnd(item?.end_date ?? '')
-    setLocation(item?.location ?? '')
-    setMemo(item?.memo ?? '')
-    setRepeat(item?.repeat_yearly === 1)
-    setPerspective(item?.perspective ?? '')
-    setProgress(item?.progress == null ? '0' : String(item.progress))
-    setHidden(item?.hidden === 1)
+    setDraftKey((value) => value + 1)
+    setDraft({ item, day, locked })
   }
 
   const selectedRef = useRef<string | null>(null)
@@ -1887,45 +2010,6 @@ function CalendarBoard({
       return
     }
     if (chair) beginEvent(null, day, false)
-  }
-
-  async function saveEvent(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (readOnly) return
-    setBusy(true)
-    try {
-      const body = {
-        title,
-        category,
-        start_date: start,
-        end_date: end || null,
-        location,
-        memo,
-        repeat_yearly: repeat ? 1 : 0,
-        perspective: perspective || null,
-        progress: Number(progress),
-        hidden: hidden ? 1 : 0,
-      }
-      const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
-        method: editing ? 'PUT' : 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) return
-      setOpen(false)
-      setVersion((value) => value + 1)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function removeEvent() {
-    if (!editing) return
-    const res = await fetch(`/api/events/${editing}`, { method: 'DELETE', cache: 'no-store' })
-    if (!res.ok) return
-    setOpen(false)
-    setVersion((value) => value + 1)
   }
 
   const dues = new Map<string, number>()
@@ -2072,82 +2156,19 @@ function CalendarBoard({
 
   return (
     <div>
-      {open ? (
-        <div className="cal-drawer" role="dialog" aria-label={editing ? '일정 수정' : '일정 추가'}>
-          <form className="meeting-form" onSubmit={(event) => void saveEvent(event)}>
-            <label>
-              제목
-              <input value={title} onChange={(event) => setTitle(event.target.value)} required disabled={readOnly} />
-            </label>
-            <label>
-              분류
-              <select value={category} onChange={(event) => setCategory(event.target.value)} disabled={readOnly}>
-                {eventCategories.map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              시작일
-              <input type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={readOnly} />
-            </label>
-            <label>
-              종료일
-              <input type="date" value={end} min={start} onChange={(event) => setEnd(event.target.value)} disabled={readOnly} />
-            </label>
-            <label>
-              장소
-              <input value={location} onChange={(event) => setLocation(event.target.value)} disabled={readOnly} />
-            </label>
-            <label>
-              메모
-              <textarea value={memo} onChange={(event) => setMemo(event.target.value)} disabled={readOnly} />
-            </label>
-            <label className="cal-check">
-              <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={readOnly} />
-              매년 반복
-            </label>
-            {readOnly ? null : (
-              <label className="cal-check">
-                <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
-                위원에게 숨김
-              </label>
-            )}
-            {readOnly ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
-            <label className="cal-progress">
-              진행률
-              <span className="cal-progress-row">
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Number(progress) || 0}
-                  onChange={(event) => setProgress(event.target.value)}
-                  disabled={readOnly}
-                />
-                <b className="num">{formatGrouped(Number(progress) || 0)}%</b>
-              </span>
-            </label>
-            <div className="meeting-actions">
-              {readOnly ? null : (
-                <button type="submit" className="action" disabled={busy}>
-                  저장
-                </button>
-              )}
-              {editing && chair && !readOnly ? (
-                <button type="button" className="action secondary" onClick={() => void removeEvent()}>
-                  삭제
-                </button>
-              ) : null}
-              <button type="button" className="action secondary" onClick={() => setOpen(false)}>
-                {readOnly ? '닫기' : '취소'}
-              </button>
-            </div>
-          </form>
-        </div>
+      {draft ? (
+        <EventDrawer
+          key={draftKey}
+          item={draft.item}
+          day={draft.day}
+          locked={draft.locked}
+          chair={chair}
+          onClose={() => setDraft(null)}
+          onDone={() => {
+            setDraft(null)
+            setVersion((value) => value + 1)
+          }}
+        />
       ) : null}
       {mode === 'year' ? (
         <>
@@ -8015,16 +8036,21 @@ function Roadmap({
   onOpenMeeting,
   onDecisions,
   readOnly = false,
+  canEdit = false,
 }: {
   year: number
   links: TrackData | null
   onOpenMeeting: (id: string) => void
   onDecisions: (perspective: string) => void
   readOnly?: boolean
+  canEdit?: boolean
 }) {
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [meetings, setMeetings] = useState<MeetingItem[]>([])
   const [picked, setPicked] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
+  const [draftKey, setDraftKey] = useState(0)
+  const [draft, setDraft] = useState<{ item: ScheduleEvent | null; perspective: string } | null>(null)
   const today = seoulDay()
   const nowYear = Number(today.slice(0, 4))
   const nowMonth = Number(today.slice(5, 7))
@@ -8044,7 +8070,12 @@ function Roadmap({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [version])
+
+  function openDraft(item: ScheduleEvent | null, perspective: string) {
+    setDraftKey((value) => value + 1)
+    setDraft({ item, perspective })
+  }
 
   const yearMeetings = meetings.filter((item) => meetingDay(item.starts_at).startsWith(`${year}-`))
   const visible = events.filter((item) => item.perspective && eventSpans(item, year).length > 0)
@@ -8055,7 +8086,30 @@ function Roadmap({
   }
 
   return (
-    <div className="roadmap-layout">
+    <div>
+      {canEdit && draft ? (
+        <EventDrawer
+          key={draftKey}
+          item={draft.item}
+          day={draft.item?.start_date ?? `${year}-01-01`}
+          presetPerspective={draft.perspective}
+          locked={false}
+          chair
+          onClose={() => setDraft(null)}
+          onDone={() => {
+            setDraft(null)
+            setVersion((value) => value + 1)
+          }}
+        />
+      ) : null}
+      {canEdit ? (
+        <div className="roadmap-tools">
+          <button type="button" className="action small" onClick={() => openDraft(null, '')}>
+            + 활동 추가
+          </button>
+        </div>
+      ) : null}
+      <div className="roadmap-layout">
       <div className="roadmap-scroll">
         <div className="roadmap-sheet">
           <div className="roadmap-head">
@@ -8098,11 +8152,21 @@ function Roadmap({
             const lanes = Math.max(1, ...bars.map((bar) => bar.lane + 1))
             return (
               <div key={item.key} className="roadmap-row">
-                <span className={`roadmap-label ${item.tone}`}>{item.name}</span>
+                {canEdit ? (
+                  <button type="button" className={`roadmap-label ${item.tone}`} onClick={() => openDraft(null, item.key)}>
+                    {item.name}
+                  </button>
+                ) : (
+                  <span className={`roadmap-label ${item.tone}`}>{item.name}</span>
+                )}
                 <div className="roadmap-track is-bars" style={{ height: lanes * 40 }}>
                   <div className="roadmap-shade">
                     {Array.from({ length: 12 }, (_, index) => (
-                      <span key={index + 1} className={now(index + 1) ? 'is-now' : undefined} />
+                      <span
+                        key={index + 1}
+                        className={now(index + 1) ? 'is-now' : undefined}
+                        onClick={canEdit ? () => openDraft(null, item.key) : undefined}
+                      />
                     ))}
                   </div>
                   {bars.map((bar) => {
@@ -8150,6 +8214,11 @@ function Roadmap({
           ) : (
           <>
             <h2>{pickedEvent.title}</h2>
+            {canEdit ? (
+              <button type="button" className="action small" onClick={() => openDraft(pickedEvent, pickedEvent.perspective ?? '')}>
+                수정
+              </button>
+            ) : null}
             <p>기간 {pickedEvent.end_date && pickedEvent.end_date !== pickedEvent.start_date ? `${pickedEvent.start_date} ~ ${pickedEvent.end_date}` : pickedEvent.start_date}</p>
             <p>장소 {pickedEvent.location || '—'}</p>
             <p>메모 {pickedEvent.memo || '—'}</p>
@@ -8184,6 +8253,7 @@ function Roadmap({
           )
         ) : null}
       </aside>
+      </div>
     </div>
   )
 }
@@ -8838,7 +8908,7 @@ function StrategyBoard({
       {face === 'messages' && chair ? <MessageShelf /> : null}
       {face === 'ideas' ? <StrategyIdeaReview /> : null}
       {face === 'roadmap' && year != null ? (
-        <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} />
+        <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} canEdit />
       ) : null}
       {face === 'bsc' ? (
       <div className="bsc-grid">
