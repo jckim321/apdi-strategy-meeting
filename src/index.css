@@ -2988,6 +2988,13 @@ button.execution {
   margin: 0;
 }
 
+.hidden-mark {
+  margin-left: 4px;
+  font-size: 10px;
+  font-style: normal;
+  line-height: inherit;
+}
+
 .cal-progress-row {
   display: flex;
   align-items: center;

@@ -205,7 +205,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     })
   }
   const sharedEvents = await context.env.DB.prepare(
-    `SELECT title, start_date, end_date, progress FROM events WHERE shared = 1 ORDER BY start_date, rowid`,
+    `SELECT title, start_date, end_date, progress FROM events WHERE shared = 1 AND hidden = 0 ORDER BY start_date, rowid`,
   ).all<{ title: string; start_date: string; end_date: string | null; progress: number | null }>()
   return json({
     ...common,

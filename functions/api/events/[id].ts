@@ -27,6 +27,12 @@ function readRepeat(value: unknown) {
   return undefined
 }
 
+function readHidden(value: unknown) {
+  if (value === 1 || value === '1' || value === true) return 1
+  if (value == null || value === '' || value === 0 || value === '0' || value === false) return 0
+  return undefined
+}
+
 function readProgress(value: unknown) {
   if (value == null || value === '') return null
   const number = typeof value === 'number' ? value : Number(value)
@@ -46,8 +52,9 @@ async function readBody(request: Request) {
     const repeat = readRepeat(record.repeat_yearly)
     const perspective = optionalPerspective(record.perspective)
     const progress = readProgress(record.progress)
+    const hidden = readHidden(record.hidden)
     if (!title || !categories.includes(category) || !start || end === undefined || repeat === undefined) return null
-    if (perspective === undefined || progress === undefined) return null
+    if (perspective === undefined || progress === undefined || hidden === undefined) return null
     if (end && end < start) return null
     const optional = (key: string) => {
       const value = readText(record[key])
@@ -63,6 +70,7 @@ async function readBody(request: Request) {
       repeat_yearly: repeat,
       perspective,
       progress,
+      hidden,
     }
   } catch {
     return null
@@ -85,7 +93,7 @@ export const onRequestPut = async (context: {
   await context.env.DB.prepare(
     `UPDATE events
      SET title = ?, category = ?, start_date = ?, end_date = ?, location = ?, memo = ?,
-         repeat_yearly = ?, perspective = ?, progress = ?
+         repeat_yearly = ?, perspective = ?, progress = ?, hidden = ?
      WHERE id = ?`,
   )
     .bind(
@@ -98,6 +106,7 @@ export const onRequestPut = async (context: {
       String(input.repeat_yearly),
       input.perspective,
       input.progress == null ? null : String(input.progress),
+      String(input.hidden),
       id,
     )
     .run()

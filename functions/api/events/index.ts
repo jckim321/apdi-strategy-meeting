@@ -15,6 +15,7 @@ type EventRow = {
   perspective: string | null
   progress: number | null
   shared: number
+  hidden: number
   created_by: string
   created_at: string
 }
@@ -38,6 +39,12 @@ function readRepeat(value: unknown) {
   return undefined
 }
 
+function readHidden(value: unknown) {
+  if (value === 1 || value === '1' || value === true) return 1
+  if (value == null || value === '' || value === 0 || value === '0' || value === false) return 0
+  return undefined
+}
+
 function readProgress(value: unknown) {
   if (value == null || value === '') return null
   const number = typeof value === 'number' ? value : Number(value)
@@ -53,8 +60,9 @@ function readEvent(record: Record<string, unknown>) {
   const repeat = readRepeat(record.repeat_yearly)
   const perspective = optionalPerspective(record.perspective)
   const progress = readProgress(record.progress)
+  const hidden = readHidden(record.hidden)
   if (!title || !categories.includes(category) || !start || end === undefined || repeat === undefined) return null
-  if (perspective === undefined || progress === undefined) return null
+  if (perspective === undefined || progress === undefined || hidden === undefined) return null
   if (end && end < start) return null
   const optional = (key: string) => {
     const value = readText(record[key])
@@ -70,6 +78,7 @@ function readEvent(record: Record<string, unknown>) {
     repeat_yearly: repeat,
     perspective,
     progress,
+    hidden,
   }
 }
 
@@ -88,26 +97,31 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   if (!member) return json(null, 403)
   const rows = await context.env.DB.prepare(
     `SELECT id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress,
-            shared, created_by, created_at
+            shared, hidden, created_by, created_at
      FROM events
      ORDER BY start_date, rowid`,
   ).all<EventRow>()
+  const chair = member.role === 'chair'
   return json({
-    events: (rows.results ?? []).map((row) => ({
-      id: row.id,
-      title: row.title,
-      category: row.category,
-      start_date: row.start_date,
-      end_date: row.end_date,
-      location: row.location,
-      memo: row.memo,
-      repeat_yearly: Number(row.repeat_yearly),
-      perspective: row.perspective,
-      progress: row.progress == null ? null : Number(row.progress),
-      ...(member.role === 'chair' ? { shared: Number(row.shared) === 1 ? 1 : 0 } : {}),
-      created_by: row.created_by,
-      created_at: row.created_at,
-    })),
+    events: (rows.results ?? [])
+      .filter((row) => chair || Number(row.hidden) !== 1)
+      .map((row) => ({
+        id: row.id,
+        title: row.title,
+        category: row.category,
+        start_date: row.start_date,
+        end_date: row.end_date,
+        location: row.location,
+        memo: row.memo,
+        repeat_yearly: Number(row.repeat_yearly),
+        perspective: row.perspective,
+        progress: row.progress == null ? null : Number(row.progress),
+        ...(chair
+          ? { shared: Number(row.shared) === 1 ? 1 : 0, hidden: Number(row.hidden) === 1 ? 1 : 0 }
+          : {}),
+        created_by: row.created_by,
+        created_at: row.created_at,
+      })),
   })
 }
 
@@ -119,8 +133,8 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   const id = crypto.randomUUID()
   await context.env.DB.prepare(
     `INSERT INTO events
-       (id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, title, category, start_date, end_date, location, memo, repeat_yearly, perspective, progress, hidden, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -133,6 +147,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
       String(input.repeat_yearly),
       input.perspective,
       input.progress == null ? null : String(input.progress),
+      String(input.hidden),
       chair.email,
     )
     .run()

@@ -1740,6 +1740,7 @@ type ScheduleEvent = {
   perspective: string | null
   progress: number | null
   shared?: number
+  hidden?: number
 }
 
 function monthCells(year: number, month: number) {
@@ -1831,6 +1832,7 @@ function CalendarBoard({
   const [repeat, setRepeat] = useState(false)
   const [perspective, setPerspective] = useState('')
   const [progress, setProgress] = useState('')
+  const [hidden, setHidden] = useState(false)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -1865,6 +1867,7 @@ function CalendarBoard({
     setRepeat(item?.repeat_yearly === 1)
     setPerspective(item?.perspective ?? '')
     setProgress(item?.progress == null ? '0' : String(item.progress))
+    setHidden(item?.hidden === 1)
   }
 
   const selectedRef = useRef<string | null>(null)
@@ -1901,6 +1904,7 @@ function CalendarBoard({
         repeat_yearly: repeat ? 1 : 0,
         perspective: perspective || null,
         progress: Number(progress),
+        hidden: hidden ? 1 : 0,
       }
       const res = await fetch(editing ? `/api/events/${editing}` : '/api/events', {
         method: editing ? 'PUT' : 'POST',
@@ -1932,13 +1936,14 @@ function CalendarBoard({
   }
 
   function marksFor(day: string) {
-    const marks: { key: string; label: string; tone: string; go: () => void }[] = []
+    const marks: { key: string; label: string; tone: string; hidden: boolean; go: () => void }[] = []
     for (const meeting of meetings) {
       if (meetingDay(meeting.starts_at) !== day) continue
       marks.push({
         key: meeting.id,
         label: meeting.title,
         tone: 'tone-meeting',
+        hidden: false,
         go: () => onOpenMeeting(meeting.id),
       })
     }
@@ -1948,6 +1953,7 @@ function CalendarBoard({
         key: `due-${day}`,
         label: `과제 기한 ${formatGrouped(due)}건`,
         tone: 'tone-due',
+        hidden: false,
         go: onExecution,
       })
     }
@@ -1957,6 +1963,7 @@ function CalendarBoard({
         key: item.id,
         label: item.title,
         tone: eventTone(item.category),
+        hidden: item.hidden === 1,
         go: () => beginEvent(item, day, !chair),
       })
     }
@@ -1971,12 +1978,13 @@ function CalendarBoard({
         day: meetingDay(meeting.starts_at),
         label: meeting.title,
         tone: 'tone-meeting',
+        hidden: false,
         go: () => onOpenMeeting(meeting.id),
       })),
     ...events.flatMap((item) => {
       const day = nextEventDay(item, today)
       if (!day) return []
-      return [{ key: item.id, day, label: item.title, tone: eventTone(item.category), go: () => beginEvent(item, day, !chair) }]
+      return [{ key: item.id, day, label: item.title, tone: eventTone(item.category), hidden: item.hidden === 1, go: () => beginEvent(item, day, !chair) }]
     }),
     ...[...dues.entries()]
       .filter(([day]) => day >= today)
@@ -1985,6 +1993,7 @@ function CalendarBoard({
         day,
         label: `과제 기한 ${formatGrouped(count)}건`,
         tone: 'tone-due',
+        hidden: false,
         go: onExecution,
       })),
   ]
@@ -1992,7 +2001,7 @@ function CalendarBoard({
     .slice(0, 5)
 
   function weekBars(days: Array<string | null>) {
-    const defs: Array<{ key: string; label: string; tone: string; go: () => void; hit: (day: string) => boolean }> = []
+    const defs: Array<{ key: string; label: string; tone: string; hidden: boolean; go: () => void; hit: (day: string) => boolean }> = []
     for (const meeting of meetings) {
       const day = meetingDay(meeting.starts_at)
       if (!days.includes(day)) continue
@@ -2000,6 +2009,7 @@ function CalendarBoard({
         key: `meeting-${meeting.id}`,
         label: meeting.title,
         tone: 'tone-meeting',
+        hidden: false,
         go: () => onOpenMeeting(meeting.id),
         hit: (value) => value === day,
       })
@@ -2012,6 +2022,7 @@ function CalendarBoard({
           key: `due-${day}`,
           label: `과제 기한 ${formatGrouped(due)}건`,
           tone: 'tone-due',
+          hidden: false,
           go: onExecution,
           hit: (value) => value === day,
         })
@@ -2023,6 +2034,7 @@ function CalendarBoard({
         key: `event-${item.id}`,
         label: item.title,
         tone: eventTone(item.category),
+        hidden: item.hidden === 1,
         go: () => beginEvent(item, days.find((day) => day != null && eventOn(item, day)) ?? item.start_date, !chair),
         hit: (value) => eventOn(item, value),
       })
@@ -2037,7 +2049,7 @@ function CalendarBoard({
             end = index
           }
         })
-        return { key: def.key, label: def.label, tone: def.tone, go: def.go, start, end, lane: 0 }
+        return { key: def.key, label: def.label, tone: def.tone, hidden: def.hidden, go: def.go, start, end, lane: 0 }
       })
       .filter((bar) => bar.start >= 0)
     bars.sort((a, b) => a.start - b.start || b.end - a.end)
@@ -2097,6 +2109,12 @@ function CalendarBoard({
               <input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} disabled={readOnly} />
               매년 반복
             </label>
+            {readOnly ? null : (
+              <label className="cal-check">
+                <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} />
+                위원에게 숨김
+              </label>
+            )}
             {readOnly ? <PerspectiveMark value={perspective} /> : <PerspectiveChips value={perspective} onChange={setPerspective} />}
             <label className="cal-progress">
               진행률
@@ -2227,7 +2245,10 @@ function CalendarBoard({
                           style={{ gridColumn: `${bar.start + 1} / ${bar.end + 2}`, gridRow: bar.lane + 1 }}
                           onClick={bar.go}
                         >
-                          <span style={{ maxWidth: `${100 / (bar.end - bar.start + 1)}%` }}>{bar.label}</span>
+                          <span style={{ maxWidth: `${100 / (bar.end - bar.start + 1)}%` }}>
+                            {bar.label}
+                            {bar.hidden ? <em className="hidden-mark">숨김</em> : null}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -2242,6 +2263,7 @@ function CalendarBoard({
                 {selectedMarks.map((mark) => (
                   <button key={mark.key} type="button" className={mark.tone} onClick={mark.go}>
                     {mark.label}
+                    {mark.hidden ? <em className="hidden-mark">숨김</em> : null}
                   </button>
                 ))}
               </div>
@@ -2254,6 +2276,7 @@ function CalendarBoard({
               <button key={`${item.tone}-${item.key}`} type="button" className={item.tone} onClick={item.go}>
                 <span className="num">{item.day}</span>
                 {item.label}
+                {item.hidden ? <em className="hidden-mark">숨김</em> : null}
               </button>
             ))}
           </aside>
@@ -8097,7 +8120,10 @@ function Roadmap({
                         onClick={() => setPicked(bar.event.id)}
                       >
                         <i style={{ width: `${fill}%` }} />
-                        <span>{bar.event.title}</span>
+                        <span>
+                          {bar.event.title}
+                          {bar.event.hidden === 1 ? <em className="hidden-mark">숨김</em> : null}
+                        </span>
                       </button>
                     )
                   })}
