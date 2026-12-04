@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { messageTemplates } from './messageTemplates'
 
 const sections = ['홈', '회의', '일정', '실행', '참여'] as const
 
@@ -8371,6 +8372,63 @@ function StrategyIdeaReview() {
   )
 }
 
+function MessageShelf() {
+  const [drafts, setDrafts] = useState(() => messageTemplates.map((item) => item.body))
+  const [copied, setCopied] = useState<number | null>(null)
+  const copiedTimer = useRef<number | null>(null)
+  const canShare = typeof navigator.share === 'function'
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current)
+    }
+  }, [])
+
+  function copyText(index: number) {
+    void navigator.clipboard.writeText(drafts[index]).then(
+      () => {
+        setCopied(index)
+        if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current)
+        copiedTimer.current = window.setTimeout(() => setCopied(null), 1600)
+      },
+      () => {},
+    )
+  }
+
+  function shareText(index: number) {
+    void navigator.share({ text: drafts[index] }).catch(() => {})
+  }
+
+  return (
+    <div className="message-list">
+      {messageTemplates.map((item, index) => (
+        <article key={item.title} className="message-card">
+          <h2>{item.title}</h2>
+          <textarea
+            value={drafts[index]}
+            rows={drafts[index].split('\n').length}
+            aria-label={item.title}
+            onChange={(event) =>
+              setDrafts((current) => current.map((text, at) => (at === index ? event.target.value : text)))
+            }
+          />
+          <div className="meeting-actions">
+            <button type="button" className="action" onClick={() => copyText(index)}>
+              복사
+            </button>
+            {canShare ? (
+              <button type="button" className="action secondary" onClick={() => shareText(index)}>
+                공유
+              </button>
+            ) : null}
+            {copied === index ? <span className="meta">복사했습니다</span> : null}
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+}
+
 function StrategyBoard({
   chair,
   onDecisions,
@@ -8381,7 +8439,7 @@ function StrategyBoard({
   onOpenMeeting: (id: string) => void
 }) {
   const [year, setYear] = useState<number | null>(null)
-  const [face, setFace] = useState<'bsc' | 'roadmap' | 'ideas'>('bsc')
+  const [face, setFace] = useState<'bsc' | 'roadmap' | 'ideas' | 'messages'>('bsc')
   const [data, setData] = useState<StrategyData | null>(null)
   const [links, setLinks] = useState<TrackData | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -8639,7 +8697,13 @@ function StrategyBoard({
         <button type="button" aria-current={face === 'ideas' ? 'page' : undefined} onClick={() => setFace('ideas')}>
           위원 제안
         </button>
+        {chair ? (
+          <button type="button" aria-current={face === 'messages' ? 'page' : undefined} onClick={() => setFace('messages')}>
+            문구함
+          </button>
+        ) : null}
       </div>
+      {face === 'messages' && chair ? <MessageShelf /> : null}
       {face === 'ideas' ? <StrategyIdeaReview /> : null}
       {face === 'roadmap' && year != null ? (
         <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} />

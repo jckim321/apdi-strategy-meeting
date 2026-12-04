@@ -3119,6 +3119,42 @@ button.execution {
   gap: 16px;
 }
 
+.message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.message-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.message-card h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.message-card textarea {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 8rem;
+  font: inherit;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+}
+
 .roadmap-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 260px;
