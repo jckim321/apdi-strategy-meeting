@@ -8574,12 +8574,6 @@ function KeyPlan({
       <aside className="key-detail">
         {pickedEvent ? (
           <>
-            <button type="button" className="key-close" aria-label="닫기" onClick={() => setPicked(null)}>
-              <span className="key-close-word">닫기</span>
-              <span className="key-close-x" aria-hidden="true">
-                ×
-              </span>
-            </button>
             <h2>{pickedEvent.title}</h2>
             <p>
               기간{' '}
@@ -8598,6 +8592,12 @@ function KeyPlan({
                 </button>
               </>
             ) : null}
+            <button type="button" className="key-close" aria-label="닫기" onClick={() => setPicked(null)}>
+              <span className="key-close-word">닫기</span>
+              <span className="key-close-x" aria-hidden="true">
+                ×
+              </span>
+            </button>
           </>
         ) : null}
       </aside>

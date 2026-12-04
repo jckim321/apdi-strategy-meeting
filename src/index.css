@@ -3565,6 +3565,7 @@ button.roadmap-label {
 .key-board {
   min-width: 0;
   max-width: 100%;
+  overflow-anchor: none;
 }
 
 .key-side {
@@ -3710,32 +3711,37 @@ button.roadmap-label {
 }
 
 .key-detail:not(:empty) {
-  position: fixed;
-  z-index: 7;
-  top: 96px;
-  right: 16px;
-  width: min(300px, calc(100% - 32px));
-  max-height: min(360px, calc(100dvh - 120px));
-  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 16px;
+  overflow-anchor: none;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
 }
 
-.key-backdrop {
-  position: fixed;
-  z-index: 6;
-  inset: 0;
+.key-detail h2,
+.key-detail p {
   margin: 0;
-  padding: 0;
-  border: 0;
-  background: rgb(0 0 0 / 35%);
+}
+
+.key-detail h2 {
+  font-size: 1rem;
+}
+
+.key-backdrop {
+  display: none;
 }
 
 .key-close {
   display: block;
-  margin: 0 0 8px auto;
+  margin: 0 0 0 auto;
   padding: 4px 8px;
   border: 0;
   background: transparent;
@@ -3827,10 +3833,23 @@ button.roadmap-label {
   }
 
   .key-backdrop {
+    display: block;
+    position: fixed;
+    z-index: 6;
+    top: 0;
+    right: 0;
+    left: 0;
     bottom: calc(64px + env(safe-area-inset-bottom));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / 35%);
   }
 
   .key-detail:not(:empty) {
+    display: block;
+    position: fixed;
+    z-index: 7;
     top: auto;
     right: 0;
     bottom: calc(64px + env(safe-area-inset-bottom));
@@ -3838,6 +3857,7 @@ button.roadmap-label {
     width: auto;
     height: 40%;
     max-height: 40%;
+    margin-top: 0;
     padding: 56px 16px 16px;
     border-radius: 16px 16px 0 0;
   }
