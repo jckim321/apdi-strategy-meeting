@@ -3646,6 +3646,44 @@ type SlideQuestionList = {
 
 const questionStatusLabel: Record<string, string> = { open: '미답변', answered: '답변함' }
 
+type PageCrop = { x: number; y: number; w: number; h: number }
+
+function isRenderCancel(error: unknown) {
+  const name = error && typeof error === 'object' && 'name' in error ? String(error.name) : ''
+  const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : ''
+  return name === 'RenderingCancelledException' || message.includes('Rendering cancelled')
+}
+
+function slideCrop(probe: HTMLCanvasElement, probeScale: number, pageWidth: number, pageHeight: number): PageCrop | null {
+  const ctx = probe.getContext('2d')
+  if (!ctx || probe.width < 1 || probe.height < 1 || pageWidth <= 0 || pageHeight <= 0) return null
+  const { width, height } = probe
+  const data = ctx.getImageData(0, 0, width, height).data
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      const i = (row + x) * 4
+      if (data[i] >= 245 && data[i + 1] >= 245 && data[i + 2] >= 245) continue
+      if (x < minX) minX = x
+      if (y < minY) minY = y
+      if (x > maxX) maxX = x
+      if (y > maxY) maxY = y
+    }
+  }
+  if (maxX < minX || maxY < minY) return null
+  const w = (maxX - minX + 1) / probeScale
+  const h = (maxY - minY + 1) / probeScale
+  if (h <= 0) return null
+  const ratio = w / h
+  if (ratio < 1.6 || ratio > 1.9) return null
+  if (w * h < 0.4 * pageWidth * pageHeight) return null
+  return { x: minX / probeScale, y: minY / probeScale, w, h }
+}
+
 function PdfViewer({
   meetingId,
   slide,
@@ -3668,6 +3706,7 @@ function PdfViewer({
   const slotRef = useRef<HTMLDivElement>(null)
   const panRef = useRef({ x: 0, y: 0 })
   const zoomRef = useRef(1)
+  const cropCacheRef = useRef(new Map<number, PageCrop | null>())
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(0)
@@ -3687,6 +3726,7 @@ function PdfViewer({
   useEffect(() => {
     let cancelled = false
     let loaded: PDFDocumentProxy | null = null
+    cropCacheRef.current = new Map()
     setZoomStep(0)
     setFull(false)
     panRef.current = { x: 0, y: 0 }
@@ -3735,6 +3775,7 @@ function PdfViewer({
     let cancelled = false
     let generation = 0
     let task: { cancel: () => void; promise: Promise<unknown> } | null = null
+    const cache = cropCacheRef.current
     panRef.current = { x: 0, y: 0 }
     const draw = () => {
       const drawId = ++generation
@@ -3747,19 +3788,47 @@ function PdfViewer({
       const area = full ? slot.parentElement ?? slot : slot
       const maxWidth = area.clientWidth || frame.clientWidth || 320
       const maxHeight = area.clientHeight || window.innerHeight
-      void doc.getPage(page).then((pdfPage) => {
+      void doc.getPage(page).then(async (pdfPage) => {
         if (cancelled || drawId !== generation) return
         const ratio = Math.min(window.devicePixelRatio || 1, 2)
         const base = pdfPage.getViewport({ scale: 1 })
+        let crop: PageCrop | null = null
+        if (cache.has(page)) {
+          crop = cache.get(page) ?? null
+        } else {
+          const probeScale = 0.3
+          const probeView = pdfPage.getViewport({ scale: probeScale })
+          const probe = document.createElement('canvas')
+          probe.width = Math.max(1, Math.floor(probeView.width))
+          probe.height = Math.max(1, Math.floor(probeView.height))
+          const probeTask = pdfPage.render({ canvas: probe, viewport: probeView })
+          task = probeTask
+          try {
+            await probeTask.promise
+          } catch (error: unknown) {
+            if (cancelled || drawId !== generation || isRenderCancel(error)) return
+            cache.set(page, null)
+          }
+          if (cancelled || drawId !== generation) return
+          if (!cache.has(page)) {
+            crop = slideCrop(probe, probeScale, base.width, base.height)
+            cache.set(page, crop)
+          } else {
+            crop = cache.get(page) ?? null
+          }
+        }
+        if (cancelled || drawId !== generation) return
+        const viewW = crop ? crop.w : base.width
+        const viewH = crop ? crop.h : base.height
         const phoneLandscape = !full && window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches
-        const widthFit = maxWidth / base.width
+        const widthFit = maxWidth / viewW
         const fitBase = full
-          ? Math.min(widthFit, (maxHeight > 40 ? maxHeight : window.innerHeight) / base.height)
+          ? Math.min(widthFit, (maxHeight > 40 ? maxHeight : window.innerHeight) / viewH)
           : phoneLandscape
-            ? Math.min(widthFit, window.innerHeight / base.height)
+            ? Math.min(widthFit, window.innerHeight / viewH)
             : widthFit
-        const frameW = base.width * fitBase
-        const frameH = base.height * fitBase
+        const frameW = viewW * fitBase
+        const frameH = viewH * fitBase
         const cssWidth = frameW * zoom
         const cssHeight = frameH * zoom
         const maxX = Math.min(0, frameW - cssWidth)
@@ -3768,15 +3837,18 @@ function PdfViewer({
           x: Math.min(0, Math.max(maxX, panRef.current.x)),
           y: Math.min(0, Math.max(maxY, panRef.current.y)),
         }
-        const widthLimit = base.width > 0 ? 2000 / base.width : 0
-        const areaLimit =
-          base.width > 0 && base.height > 0 ? Math.sqrt(8_000_000 / (base.width * base.height)) : 0
+        const widthLimit = viewW > 0 ? 2000 / viewW : 0
+        const areaLimit = viewW > 0 && viewH > 0 ? Math.sqrt(8_000_000 / (viewW * viewH)) : 0
         let scale = fitBase * zoom * ratio
         if (widthLimit > 0) scale = Math.min(scale, widthLimit)
         if (areaLimit > 0) scale = Math.min(scale, areaLimit)
-        const viewport = pdfPage.getViewport({ scale })
-        canvas.width = Math.floor(viewport.width)
-        canvas.height = Math.floor(viewport.height)
+        const viewport = pdfPage.getViewport({
+          scale,
+          offsetX: crop ? -crop.x * scale : 0,
+          offsetY: crop ? -crop.y * scale : 0,
+        })
+        canvas.width = Math.floor(crop ? crop.w * scale : viewport.width)
+        canvas.height = Math.floor(crop ? crop.h * scale : viewport.height)
         const cssFit = zoom <= 1 && !full && !phoneLandscape
         if (cssFit) {
           frame.style.boxSizing = ''
@@ -3806,15 +3878,12 @@ function PdfViewer({
             setPaintFailed(false)
           },
           (error: unknown) => {
-            if (cancelled || drawId !== generation) return
-            const name = error && typeof error === 'object' && 'name' in error ? String(error.name) : ''
-            const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : ''
-            if (name === 'RenderingCancelledException' || message.includes('Rendering cancelled')) return
+            if (cancelled || drawId !== generation || isRenderCancel(error)) return
             setPaintFailed(true)
           },
         )
-      }).catch(() => {
-        if (cancelled || drawId !== generation) return
+      }).catch((error: unknown) => {
+        if (cancelled || drawId !== generation || isRenderCancel(error)) return
         setPaintFailed(true)
       })
     }
