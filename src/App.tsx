@@ -8086,7 +8086,7 @@ function Roadmap({
   }
 
   return (
-    <div>
+    <div className="roadmap">
       {canEdit && draft ? (
         <EventDrawer
           key={draftKey}
