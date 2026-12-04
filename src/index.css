@@ -3538,6 +3538,264 @@ button.roadmap-label {
   }
 }
 
+.key-plan {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.key-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.key-legend i {
+  width: 28px;
+  border-top: 2px solid var(--text);
+}
+
+.key-legend i.is-dashed {
+  border-top-style: dashed;
+}
+
+.key-board {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.key-side {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.key-axis {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-width: 0;
+  height: 28px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.key-axis span {
+  overflow: hidden;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.key-today {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.key-node {
+  position: absolute;
+  left: var(--x);
+  width: var(--w);
+  height: 56px;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+}
+
+.key-node.is-above {
+  bottom: calc(var(--lane) * 64px + 8px);
+}
+
+.key-node.is-below {
+  top: calc(var(--lane) * 64px + 8px);
+}
+
+.key-card {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.key-card b,
+.key-card span,
+.key-meet span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.key-card b {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.key-card span {
+  font-size: 12px;
+}
+
+.key-card em {
+  font-size: 10px;
+  font-style: normal;
+}
+
+.key-card.is-proposed {
+  border-style: dashed;
+}
+
+.key-card.tone-1 {
+  border-color: var(--bsc-1);
+  background: color-mix(in srgb, var(--bsc-1) 18%, transparent);
+}
+
+.key-card.tone-2 {
+  border-color: var(--bsc-2);
+  background: color-mix(in srgb, var(--bsc-2) 18%, transparent);
+}
+
+.key-card.tone-3 {
+  border-color: var(--bsc-3);
+  background: color-mix(in srgb, var(--bsc-3) 18%, transparent);
+}
+
+.key-card.tone-4 {
+  border-color: var(--bsc-4);
+  background: color-mix(in srgb, var(--bsc-4) 18%, transparent);
+}
+
+.key-card.is-gold {
+  border-color: #e0b040;
+  background: color-mix(in srgb, #e0b040 18%, transparent);
+}
+
+.key-meet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: #e0b040;
+}
+
+.key-diamond {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  min-height: 12px;
+  flex: none;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.key-phone {
+  display: none;
+}
+
+.key-detail:empty {
+  display: none;
+}
+
+.key-detail:not(:empty) {
+  position: fixed;
+  z-index: 7;
+  top: 96px;
+  right: 16px;
+  width: min(300px, calc(100% - 32px));
+  max-height: min(360px, calc(100dvh - 120px));
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.key-backdrop {
+  position: fixed;
+  z-index: 6;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / 35%);
+}
+
+.key-close {
+  display: block;
+  margin: 0 0 8px auto;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+@media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
+  .key-board {
+    display: none;
+  }
+
+  .key-phone {
+    display: block;
+    margin-left: 8px;
+    padding-left: 12px;
+    border-left: 1px solid var(--line);
+  }
+
+  .key-month h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+  }
+
+  .key-month + .key-month {
+    margin-top: 16px;
+  }
+
+  .key-month.is-past {
+    opacity: 0.45;
+  }
+
+  .key-phone .key-node {
+    position: static;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+    margin-bottom: 8px;
+  }
+
+  .key-backdrop {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  .key-detail:not(:empty) {
+    top: auto;
+    right: 0;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: 0;
+    width: auto;
+    height: 40%;
+    max-height: 40%;
+    border-radius: 16px 16px 0 0;
+  }
+}
+
 @media print {
   :root,
   [data-theme='light'],

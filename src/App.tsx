@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { messageTemplates } from './messageTemplates'
 
@@ -2694,7 +2694,7 @@ function Meetings({
     surface === 'calendar' ? 'month' : detailId || focusId || openCreate ? 'list' : openBox ? 'box' : 'list',
   )
   const [wantCreate, setWantCreate] = useState(0)
-  const [plan, setPlan] = useState<'calendar' | 'roadmap'>('calendar')
+  const [plan, setPlan] = useState<'calendar' | 'roadmap' | 'keyplan'>('calendar')
   const [planYear, setPlanYear] = useState<number | null>(null)
   const [planLinks, setPlanLinks] = useState<TrackData | null>(null)
 
@@ -3075,6 +3075,9 @@ function Meetings({
         <button type="button" aria-current={plan === 'roadmap' ? 'page' : undefined} onClick={() => setPlan('roadmap')}>
           연간 로드맵
         </button>
+        <button type="button" aria-current={plan === 'keyplan' ? 'page' : undefined} onClick={() => setPlan('keyplan')}>
+          연간 주요활동
+        </button>
       </div>
       {plan === 'roadmap' ? (
         <>
@@ -3113,6 +3116,18 @@ function Meetings({
             />
           ) : null}
         </>
+      ) : plan === 'keyplan' ? (
+        planYear != null ? (
+          <KeyPlan
+            startYear={planYear}
+            chair={chair}
+            onOpenMeeting={(id) => {
+              onFocusUsed()
+              setFace('workspace')
+              void loadDetail(id)
+            }}
+          />
+        ) : null
       ) : (
         <>
       <div className="tabs cal-tabs">
@@ -8305,6 +8320,297 @@ function Roadmap({
   )
 }
 
+type KeyNode = {
+  id: string
+  kind: 'event' | 'meeting'
+  title: string
+  mark: string
+  start: number
+  end: number
+  month: number
+  tone: string
+  proposed: boolean
+  side: 'above' | 'below'
+  lane: number
+  event: ScheduleEvent | null
+  meetingId: string | null
+}
+
+function yearSpan(start: string, end: string, year: number) {
+  const first = `${year}-01-01`
+  const last = `${year}-12-31`
+  if (end < first || start > last) return null
+  return { start: start < first ? first : start, end: end > last ? last : end }
+}
+
+function monthSpan(start: string, end: string) {
+  const startMonth = Number(start.slice(5, 7))
+  const endMonth = Number(end.slice(5, 7))
+  const days = new Date(Date.UTC(Number(start.slice(0, 4)), startMonth, 0)).getUTCDate()
+  const endDays = new Date(Date.UTC(Number(end.slice(0, 4)), endMonth, 0)).getUTCDate()
+  let from = startMonth - 1 + (Number(start.slice(8, 10)) - 1) / days
+  let to = endMonth - 1 + Number(end.slice(8, 10)) / endDays
+  if (to < from + 1) to = from + 1
+  if (to > 12) {
+    to = 12
+    from = Math.min(from, 11)
+  }
+  return { from, to, month: startMonth, label: startMonth === endMonth ? `${startMonth}월` : `${startMonth}~${endMonth}월` }
+}
+
+function packKeyNodes(nodes: KeyNode[]) {
+  const ordered = [...nodes].sort((a, b) => a.start - b.start || a.end - b.end || a.title.localeCompare(b.title, 'ko'))
+  ordered.forEach((node, index) => {
+    node.side = index % 2 === 0 ? 'above' : 'below'
+  })
+  const lanes = { above: 0, below: 0 }
+  for (const side of ['above', 'below'] as const) {
+    const ends: number[] = []
+    for (const node of ordered.filter((item) => item.side === side)) {
+      let lane = ends.findIndex((end) => end <= node.start + 0.001)
+      if (lane < 0) {
+        lane = ends.length
+        ends.push(node.end)
+      } else ends[lane] = node.end
+      node.lane = lane
+    }
+    lanes[side] = ends.length
+  }
+  return { nodes: ordered, above: lanes.above, below: lanes.below }
+}
+
+function KeyPlan({
+  startYear,
+  chair,
+  onOpenMeeting,
+}: {
+  startYear: number
+  chair: boolean
+  onOpenMeeting: (id: string) => void
+}) {
+  const [year, setYear] = useState(startYear)
+  const [events, setEvents] = useState<ScheduleEvent[]>([])
+  const [meetings, setMeetings] = useState<MeetingItem[]>([])
+  const [picked, setPicked] = useState<string | null>(null)
+  const [draft, setDraft] = useState<ScheduleEvent | null>(null)
+  const [version, setVersion] = useState(0)
+  const today = seoulDay()
+
+  useEffect(() => {
+    setYear(startYear)
+  }, [startYear])
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      fetch('/api/events', { cache: 'no-store' }).then(async (res) => (res.ok ? ((await res.json()) as { events: ScheduleEvent[] }) : null)),
+      fetch('/api/meetings', { cache: 'no-store' }).then(async (res) => (res.ok ? ((await res.json()) as MeetingList) : null)),
+    ])
+      .then(([eventBody, meetingBody]) => {
+        if (cancelled) return
+        setEvents(eventBody?.events ?? [])
+        setMeetings([...(meetingBody?.upcoming ?? []), ...(meetingBody?.past ?? [])])
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [version])
+
+  const nodes: KeyNode[] = events.flatMap((item) => {
+    if (item.key_plan !== 1) return []
+    if (!chair && item.hidden === 1) return []
+    const endDate = item.end_date || item.start_date
+    const startDate = item.repeat_yearly === 1 ? `${year}-${item.start_date.slice(5)}` : item.start_date
+    const finish = item.repeat_yearly === 1 ? `${year}-${endDate.slice(5)}` : endDate
+    const span = yearSpan(startDate, finish < startDate ? startDate : finish, year)
+    if (!span) return []
+    const place = monthSpan(span.start, span.end)
+    const tone = perspectives.find((row) => row.key === item.perspective)?.tone ?? 'is-gold'
+    return [
+      {
+        id: item.id,
+        kind: 'event' as const,
+        title: item.title,
+        mark: place.label,
+        start: place.from,
+        end: place.to,
+        month: place.month,
+        tone,
+        proposed: item.plan_status === 'proposed',
+        side: 'above' as const,
+        lane: 0,
+        event: item,
+        meetingId: null,
+      },
+    ]
+  })
+  for (const meeting of meetings) {
+    const day = meetingDay(meeting.starts_at)
+    if (!day.startsWith(`${year}-`)) continue
+    const place = monthSpan(day, day)
+    nodes.push({
+      id: `meeting-${meeting.id}`,
+      kind: 'meeting',
+      title: meeting.title,
+      mark: `제${meeting.round}차`,
+      start: place.from,
+      end: place.to,
+      month: place.month,
+      tone: 'is-gold',
+      proposed: false,
+      side: 'above',
+      lane: 0,
+      event: null,
+      meetingId: meeting.id,
+    })
+  }
+  const packed = packKeyNodes(nodes)
+  const pickedEvent = events.find((item) => item.id === picked) ?? null
+  const seoulMonth = Number(today.slice(5, 7))
+  const seoulYear = Number(today.slice(0, 4))
+  const todayAt = seoulYear === year ? (monthSpan(today, today).from / 12) * 100 : null
+  const months = packed.nodes.reduce<Map<number, KeyNode[]>>((map, node) => {
+    const rows = map.get(node.month) ?? []
+    rows.push(node)
+    map.set(node.month, rows)
+    return map
+  }, new Map())
+
+  function nodeStyle(node: KeyNode): CSSProperties {
+    return { '--x': `${(node.start / 12) * 100}%`, '--w': `${((node.end - node.start) / 12) * 100}%`, '--lane': String(node.lane) } as CSSProperties
+  }
+
+  function openNode(node: KeyNode) {
+    if (node.kind === 'meeting' && node.meetingId) onOpenMeeting(node.meetingId)
+    else if (node.event) setPicked(node.event.id)
+  }
+
+  return (
+    <div className="key-plan">
+      {draft ? (
+        <EventDrawer
+          key={draft.id}
+          item={draft}
+          day={draft.start_date}
+          locked={false}
+          chair
+          onClose={() => setDraft(null)}
+          onDone={() => {
+            setDraft(null)
+            setVersion((value) => value + 1)
+          }}
+        />
+      ) : null}
+      <div className="cal-nav">
+        <button type="button" className="action secondary" aria-label="이전 해" onClick={() => setYear((current) => current - 1)}>
+          이전
+        </button>
+        <h2>{year}년</h2>
+        <button type="button" className="action secondary" aria-label="다음 해" onClick={() => setYear((current) => current + 1)}>
+          다음
+        </button>
+      </div>
+      <p className="key-legend">
+        <i className="is-solid" /> 확정
+        <i className="is-dashed" /> 제안
+      </p>
+      <div className="key-board">
+        <div className="key-side is-above" style={{ height: packed.above * 64 + (packed.above > 0 ? 8 : 0) }}>
+          {packed.nodes
+            .filter((node) => node.side === 'above')
+            .map((node) => (
+              <KeyNodeButton key={node.id} node={node} style={nodeStyle(node)} onOpen={() => openNode(node)} />
+            ))}
+        </div>
+        <div className="key-axis">
+          {Array.from({ length: 12 }, (_, index) => (
+            <span key={index + 1}>{index + 1}월</span>
+          ))}
+          {todayAt != null ? <i className="key-today" style={{ left: `${todayAt}%` }} /> : null}
+        </div>
+        <div className="key-side is-below" style={{ height: packed.below * 64 + (packed.below > 0 ? 8 : 0) }}>
+          {packed.nodes
+            .filter((node) => node.side === 'below')
+            .map((node) => (
+              <KeyNodeButton key={node.id} node={node} style={nodeStyle(node)} onOpen={() => openNode(node)} />
+            ))}
+        </div>
+      </div>
+      <div className="key-phone">
+        {months.size === 0 ? <p className="empty-note">아직 데이터가 없습니다</p> : null}
+        {[...months.keys()]
+          .sort((a, b) => a - b)
+          .map((month) => {
+            const past = year < seoulYear || (year === seoulYear && month < seoulMonth)
+            return (
+              <section key={month} className={past ? 'key-month is-past' : 'key-month'}>
+                <h3>{month}월</h3>
+                {(months.get(month) ?? []).map((node) => (
+                  <KeyNodeButton key={node.id} node={node} onOpen={() => openNode(node)} />
+                ))}
+              </section>
+            )
+          })}
+      </div>
+      {pickedEvent ? (
+        <button type="button" className="key-backdrop" aria-label="닫기" onClick={() => setPicked(null)} />
+      ) : null}
+      <aside className="key-detail">
+        {pickedEvent ? (
+          <>
+            <button type="button" className="key-close" onClick={() => setPicked(null)}>
+              닫기
+            </button>
+            <h2>{pickedEvent.title}</h2>
+            <p>
+              기간{' '}
+              {pickedEvent.end_date && pickedEvent.end_date !== pickedEvent.start_date
+                ? `${pickedEvent.start_date} ~ ${pickedEvent.end_date}`
+                : pickedEvent.start_date}
+            </p>
+            <p>상태 {pickedEvent.plan_status === 'proposed' ? '제안' : '확정'}</p>
+            {chair ? (
+              <>
+                <p>장소 {pickedEvent.location || '—'}</p>
+                <p>메모 {pickedEvent.memo || '—'}</p>
+                <p className="num">진행률 {pickedEvent.progress == null ? '—' : `${formatGrouped(pickedEvent.progress)}%`}</p>
+                <button type="button" className="action small" onClick={() => setDraft(pickedEvent)}>
+                  수정
+                </button>
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </aside>
+    </div>
+  )
+}
+
+function KeyNodeButton({ node, style, onOpen }: { node: KeyNode; style?: CSSProperties; onOpen: () => void }) {
+  const place = node.side === 'above' ? 'is-above' : 'is-below'
+  if (node.kind === 'meeting') {
+    return (
+      <button type="button" className={`key-node key-meet ${node.tone} ${place}`} style={style} onClick={onOpen}>
+        <i className="key-diamond" aria-hidden="true" />
+        <span>{node.mark}</span>
+      </button>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className={`key-node key-card ${node.tone} ${place}${node.proposed ? ' is-proposed' : ''}`}
+      style={style}
+      onClick={onOpen}
+    >
+      <b>{node.mark}</b>
+      <span>{node.title}</span>
+      {node.proposed ? <em>제안</em> : null}
+    </button>
+  )
+}
+
 function perspectiveCounts(links: TrackData | null, key: string) {
   const picked = (links?.decisions ?? []).filter((item) => item.perspective === key)
   const agendas = new Set(picked.map((item) => item.agenda_id))
@@ -8688,7 +8994,7 @@ function StrategyBoard({
   onOpenMeeting: (id: string) => void
 }) {
   const [year, setYear] = useState<number | null>(null)
-  const [face, setFace] = useState<'bsc' | 'roadmap' | 'ideas' | 'messages'>('bsc')
+  const [face, setFace] = useState<'bsc' | 'roadmap' | 'keyplan' | 'ideas' | 'messages'>('bsc')
   const [data, setData] = useState<StrategyData | null>(null)
   const [links, setLinks] = useState<TrackData | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -8943,6 +9249,11 @@ function StrategyBoard({
         <button type="button" aria-current={face === 'roadmap' ? 'page' : undefined} onClick={() => setFace('roadmap')}>
           연간 로드맵
         </button>
+        {chair ? (
+          <button type="button" aria-current={face === 'keyplan' ? 'page' : undefined} onClick={() => setFace('keyplan')}>
+            연간 주요활동
+          </button>
+        ) : null}
         <button type="button" aria-current={face === 'ideas' ? 'page' : undefined} onClick={() => setFace('ideas')}>
           위원 제안
         </button>
@@ -8956,6 +9267,9 @@ function StrategyBoard({
       {face === 'ideas' ? <StrategyIdeaReview /> : null}
       {face === 'roadmap' && year != null ? (
         <Roadmap year={year} links={links} onOpenMeeting={onOpenMeeting} onDecisions={onDecisions} canEdit />
+      ) : null}
+      {face === 'keyplan' && chair && year != null ? (
+        <KeyPlan startYear={year} chair onOpenMeeting={onOpenMeeting} />
       ) : null}
       {face === 'bsc' ? (
       <div className="bsc-grid">
