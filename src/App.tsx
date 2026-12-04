@@ -308,7 +308,7 @@ function ThemeSwitch({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: Th
 }
 
 const joinNotice =
-  '카카오톡에서 여셨다면 오른쪽 위 메뉴 → 다른 브라우저로 열기 후 홈 화면에 추가해 주세요. 아이폰은 Safari에서 공유 → 홈 화면에 추가'
+  '카카오톡에서 여셨다면 오른쪽 위 메뉴 → 다른 브라우저로 열기를 눌러 주세요. 안드로이드는 Chrome 메뉴(⋮) → 홈 화면에 추가, 아이폰은 Safari 공유 → 홈 화면에 추가를 하시면 앱처럼 쓸 수 있습니다.'
 
 function isJoinPath() {
   const path = window.location.pathname
