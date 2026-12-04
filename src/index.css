@@ -3318,15 +3318,16 @@ button.roadmap-label {
 
 .roadmap-bar {
   position: absolute;
-  height: 32px;
+  height: 36px;
+  min-height: 36px;
   margin: 0;
-  padding: 0 6px;
-  border: 2px solid var(--line);
-  border-radius: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   background: var(--panel);
   color: var(--text);
   text-align: left;
-  overflow: hidden;
+  overflow: clip;
   cursor: pointer;
 }
 
@@ -3338,46 +3339,60 @@ button.roadmap-label {
 }
 
 .roadmap-bar span {
-  position: relative;
+  position: sticky;
+  left: 0;
   z-index: 1;
-  display: block;
+  display: inline-block;
+  width: max-content;
+  max-width: 100%;
   overflow: hidden;
   font-size: 12px;
-  line-height: 28px;
+  line-height: 34px;
   white-space: nowrap;
   text-overflow: ellipsis;
+  vertical-align: top;
+  background: inherit;
 }
 
 .roadmap-bar.tone-1 {
   border-color: var(--bsc-1);
+  background: color-mix(in srgb, var(--bsc-1) 18%, transparent);
 }
 
 .roadmap-bar.tone-1 i {
-  background: color-mix(in srgb, var(--bsc-1) 40%, transparent);
+  background: color-mix(in srgb, var(--bsc-1) 36%, transparent);
 }
 
 .roadmap-bar.tone-2 {
   border-color: var(--bsc-2);
+  background: color-mix(in srgb, var(--bsc-2) 18%, transparent);
 }
 
 .roadmap-bar.tone-2 i {
-  background: color-mix(in srgb, var(--bsc-2) 40%, transparent);
+  background: color-mix(in srgb, var(--bsc-2) 36%, transparent);
 }
 
 .roadmap-bar.tone-3 {
   border-color: var(--bsc-3);
+  background: color-mix(in srgb, var(--bsc-3) 18%, transparent);
 }
 
 .roadmap-bar.tone-3 i {
-  background: color-mix(in srgb, var(--bsc-3) 40%, transparent);
+  background: color-mix(in srgb, var(--bsc-3) 36%, transparent);
 }
 
 .roadmap-bar.tone-4 {
   border-color: var(--bsc-4);
+  background: color-mix(in srgb, var(--bsc-4) 18%, transparent);
 }
 
 .roadmap-bar.tone-4 i {
-  background: color-mix(in srgb, var(--bsc-4) 40%, transparent);
+  background: color-mix(in srgb, var(--bsc-4) 36%, transparent);
+}
+
+.roadmap-backdrop,
+.roadmap-close {
+  display: none;
 }
 
 .roadmap-detail {
@@ -3448,18 +3463,77 @@ button.roadmap-label {
   }
 
   .roadmap-layout {
+    display: block;
+  }
+
+  .roadmap-head,
+  .roadmap-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .roadmap-head > span:first-child {
+    display: none;
   }
 
   .roadmap-label {
     position: static;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .roadmap-label::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .roadmap-head + .roadmap-row .roadmap-label::before {
+    content: none;
+  }
+
+  .roadmap-backdrop {
+    display: block;
+    position: fixed;
+    z-index: 6;
+    top: 0;
+    right: 0;
+    left: 0;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / 40%);
   }
 
   .roadmap-detail {
-    height: 16rem;
-    min-height: 16rem;
-    max-height: 16rem;
+    position: fixed;
+    z-index: 7;
+    right: 0;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: 0;
+    height: 40%;
+    min-height: 0;
+    max-height: 40%;
     overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .roadmap-detail:empty {
+    display: none;
+  }
+
+  .roadmap-close {
+    display: block;
+    margin: 0 0 8px auto;
+    padding: 4px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
   }
 }
 

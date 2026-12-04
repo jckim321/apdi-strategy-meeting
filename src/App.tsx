@@ -8159,7 +8159,7 @@ function Roadmap({
                 ) : (
                   <span className={`roadmap-label ${item.tone}`}>{item.name}</span>
                 )}
-                <div className="roadmap-track is-bars" style={{ height: lanes * 40 }}>
+                <div className="roadmap-track is-bars" style={{ height: lanes * 44 }}>
                   <div className="roadmap-shade">
                     {Array.from({ length: 12 }, (_, index) => (
                       <span
@@ -8179,7 +8179,7 @@ function Roadmap({
                         style={{
                           left: `${((bar.start - 1) / 12) * 100}%`,
                           width: `${((bar.end - bar.start + 1) / 12) * 100}%`,
-                          top: bar.lane * 40 + 4,
+                          top: bar.lane * 44,
                         }}
                         onClick={() => setPicked(bar.event.id)}
                       >
@@ -8197,10 +8197,16 @@ function Roadmap({
           })}
         </div>
       </div>
+      {pickedEvent ? (
+        <button type="button" className="roadmap-backdrop" aria-label="닫기" onClick={() => setPicked(null)} />
+      ) : null}
       <aside className="roadmap-detail">
         {pickedEvent ? (
           readOnly ? (
             <>
+              <button type="button" className="roadmap-close" onClick={() => setPicked(null)}>
+                닫기
+              </button>
               <h2>{pickedEvent.title}</h2>
               <p>
                 기간{' '}
@@ -8213,6 +8219,9 @@ function Roadmap({
             </>
           ) : (
           <>
+            <button type="button" className="roadmap-close" onClick={() => setPicked(null)}>
+              닫기
+            </button>
             <h2>{pickedEvent.title}</h2>
             {canEdit ? (
               <button type="button" className="action small" onClick={() => openDraft(pickedEvent, pickedEvent.perspective ?? '')}>
