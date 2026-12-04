@@ -3743,6 +3743,10 @@ button.roadmap-label {
   cursor: pointer;
 }
 
+.key-close-x {
+  display: none;
+}
+
 @media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
   .key-board {
     display: none;
@@ -3780,6 +3784,48 @@ button.roadmap-label {
     margin-bottom: 8px;
   }
 
+  .key-phone .key-card {
+    display: grid;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    min-height: 76px;
+    padding: 10px 12px;
+    text-align: center;
+  }
+
+  .key-phone .key-card b,
+  .key-phone .key-card span,
+  .key-phone .key-card em,
+  .key-phone .key-meet span {
+    white-space: normal;
+    text-overflow: unset;
+    text-align: center;
+  }
+
+  .key-phone .key-card b,
+  .key-phone .key-card em {
+    min-height: 16px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+
+  .key-phone .key-card span {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .key-phone .key-meet {
+    align-items: flex-start;
+    min-height: 44px;
+    padding: 8px 4px;
+  }
+
+  .key-phone .key-meet span {
+    text-align: left;
+  }
+
   .key-backdrop {
     bottom: calc(64px + env(safe-area-inset-bottom));
   }
@@ -3792,7 +3838,34 @@ button.roadmap-label {
     width: auto;
     height: 40%;
     max-height: 40%;
+    padding: 56px 16px 16px;
     border-radius: 16px 16px 0 0;
+  }
+
+  .key-detail h2 {
+    margin: 0 0 8px;
+  }
+
+  .key-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    margin: 0;
+    padding: 0;
+    line-height: 32px;
+  }
+
+  .key-close-word {
+    display: none;
+  }
+
+  .key-close-x {
+    display: block;
+    font-size: 24px;
+    line-height: 32px;
   }
 }
 

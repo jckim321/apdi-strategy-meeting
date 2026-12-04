@@ -8325,6 +8325,7 @@ type KeyNode = {
   kind: 'event' | 'meeting'
   title: string
   mark: string
+  when: string
   start: number
   end: number
   month: number
@@ -8356,6 +8357,18 @@ function monthSpan(start: string, end: string) {
     from = Math.min(from, 11)
   }
   return { from, to, month: startMonth, label: startMonth === endMonth ? `${startMonth}월` : `${startMonth}~${endMonth}월` }
+}
+
+function phoneWhen(start: string, end: string) {
+  const startMonth = Number(start.slice(5, 7))
+  const startDay = Number(start.slice(8, 10))
+  const endMonth = Number(end.slice(5, 7))
+  const endDay = Number(end.slice(8, 10))
+  if (start === end) return `${startMonth}월 ${startDay}일`
+  const last = new Date(Date.UTC(Number(end.slice(0, 4)), endMonth, 0)).getUTCDate()
+  if (startMonth === endMonth && startDay === 1 && endDay === last) return `${startMonth}월 한 달`
+  if (startMonth === endMonth) return `${startMonth}월 ${startDay}일~${endDay}일`
+  return `${startMonth}월 ${startDay}일~${endMonth}월 ${endDay}일`
 }
 
 function packKeyNodes(nodes: KeyNode[]) {
@@ -8433,6 +8446,7 @@ function KeyPlan({
         kind: 'event' as const,
         title: item.title,
         mark: place.label,
+        when: phoneWhen(span.start, span.end),
         start: place.from,
         end: place.to,
         month: place.month,
@@ -8454,6 +8468,7 @@ function KeyPlan({
       kind: 'meeting',
       title: meeting.title,
       mark: `제${meeting.round}차`,
+      when: phoneWhen(day, day),
       start: place.from,
       end: place.to,
       month: place.month,
@@ -8547,7 +8562,7 @@ function KeyPlan({
               <section key={month} className={past ? 'key-month is-past' : 'key-month'}>
                 <h3>{month}월</h3>
                 {(months.get(month) ?? []).map((node) => (
-                  <KeyNodeButton key={node.id} node={node} onOpen={() => openNode(node)} />
+                  <KeyNodeButton key={node.id} node={node} phone onOpen={() => openNode(node)} />
                 ))}
               </section>
             )
@@ -8559,8 +8574,11 @@ function KeyPlan({
       <aside className="key-detail">
         {pickedEvent ? (
           <>
-            <button type="button" className="key-close" onClick={() => setPicked(null)}>
-              닫기
+            <button type="button" className="key-close" aria-label="닫기" onClick={() => setPicked(null)}>
+              <span className="key-close-word">닫기</span>
+              <span className="key-close-x" aria-hidden="true">
+                ×
+              </span>
             </button>
             <h2>{pickedEvent.title}</h2>
             <p>
@@ -8587,13 +8605,23 @@ function KeyPlan({
   )
 }
 
-function KeyNodeButton({ node, style, onOpen }: { node: KeyNode; style?: CSSProperties; onOpen: () => void }) {
+function KeyNodeButton({
+  node,
+  style,
+  phone = false,
+  onOpen,
+}: {
+  node: KeyNode
+  style?: CSSProperties
+  phone?: boolean
+  onOpen: () => void
+}) {
   const place = node.side === 'above' ? 'is-above' : 'is-below'
   if (node.kind === 'meeting') {
     return (
       <button type="button" className={`key-node key-meet ${node.tone} ${place}`} style={style} onClick={onOpen}>
         <i className="key-diamond" aria-hidden="true" />
-        <span>{node.mark}</span>
+        <span>{phone ? `${node.mark} ${node.title} · ${node.when}` : node.mark}</span>
       </button>
     )
   }
@@ -8604,9 +8632,9 @@ function KeyNodeButton({ node, style, onOpen }: { node: KeyNode; style?: CSSProp
       style={style}
       onClick={onOpen}
     >
-      <b>{node.mark}</b>
+      <b>{phone ? node.when : node.mark}</b>
       <span>{node.title}</span>
-      {node.proposed ? <em>제안</em> : null}
+      {node.proposed ? <em>제안</em> : phone ? <em /> : null}
     </button>
   )
 }
