@@ -709,6 +709,9 @@ li,
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .viewer-actions {
@@ -718,8 +721,13 @@ li,
   gap: 8px;
 }
 
+.viewer-actions button {
+  white-space: nowrap;
+}
+
 .viewer-page {
-  width: fit-content;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   height: auto;
   overflow: hidden;
@@ -731,6 +739,8 @@ li,
 
 .viewer-page canvas {
   display: block;
+  width: 100%;
+  height: auto;
   max-width: 100%;
 }
 
@@ -750,10 +760,16 @@ li,
   display: flex;
 }
 
+.viewer-fit {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .viewer-full .viewer-fit {
   flex: 1;
   min-width: 0;
   min-height: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -770,6 +786,9 @@ li,
   grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
   gap: 12px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .viewer-page-no {
@@ -1751,6 +1770,8 @@ button.execution {
   flex-direction: column;
   gap: 16px;
   height: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .room-bar {
@@ -1869,6 +1890,9 @@ button.execution {
   grid-template-columns: 250px minmax(0, 1fr) 320px;
   gap: 16px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .room-split {
@@ -1880,7 +1904,9 @@ button.execution {
 .room-side,
 .room-card {
   height: auto;
-  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--panel);
@@ -1942,7 +1968,9 @@ button.execution {
 .room-stage {
   display: flex;
   flex-direction: column;
-  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .room-topic {
@@ -1956,7 +1984,9 @@ button.execution {
 }
 
 .room-pane {
-  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   padding: 12px 16px 16px;
 }
 
@@ -2120,7 +2150,7 @@ button.execution {
   .room-stage,
   .room-side,
   .room-pane {
-    overflow: visible;
+    overflow-x: hidden;
   }
 
   .vote-phone,
@@ -2144,6 +2174,86 @@ button.execution {
   }
 }
 
+@media (max-width: 900px), (orientation: landscape) and (max-height: 500px) {
+  .room-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .room-rail,
+  .room-stage,
+  .room-side {
+    width: 100%;
+  }
+
+  .viewer-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .room-side h2,
+  .room-side h3,
+  .room-topic,
+  .room-panes button,
+  .room-faces button {
+    white-space: nowrap;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .app {
+    display: block;
+  }
+
+  .content {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  .nav {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    z-index: 5;
+  }
+
+  .nav-list {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+  }
+
+  .nav-list button {
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+    padding: 6px 2px;
+    font-size: 13px;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
+  .nav-extra {
+    display: none;
+  }
+
+  html,
+  body,
+  .app,
+  .shell,
+  .content {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
+
 @media (max-width: 768px) {
   .span-8,
   .span-4 {
@@ -2156,10 +2266,6 @@ button.execution {
   .execution {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .shell {
-    padding-bottom: calc(64px + env(safe-area-inset-bottom));
   }
 
   .nav {
@@ -2197,7 +2303,7 @@ button.execution {
   }
 
   .content {
-    padding: 8px 16px 24px;
+    padding: 8px 16px calc(64px + env(safe-area-inset-bottom));
   }
 
   .cards {

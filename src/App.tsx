@@ -3673,6 +3673,7 @@ function PdfViewer({
   const [pageCount, setPageCount] = useState(0)
   const [zoomStep, setZoomStep] = useState(0)
   const [full, setFull] = useState(false)
+  const [paintFailed, setPaintFailed] = useState(false)
   const zoom = 1 + zoomStep * 0.25
   zoomRef.current = zoom
   const [questionData, setQuestionData] = useState<SlideQuestionList | null>(null)
@@ -3732,16 +3733,23 @@ function PdfViewer({
     const slot = slotRef.current
     if (!doc || !canvas || !frame || !slot) return
     let cancelled = false
-    let task: { cancel: () => void } | null = null
+    let generation = 0
+    let task: { cancel: () => void; promise: Promise<unknown> } | null = null
     panRef.current = { x: 0, y: 0 }
     const draw = () => {
+      const drawId = ++generation
+      try {
+        task?.cancel()
+      } catch {
+        // 이미 끝난 렌더는 취소하지 않는다.
+      }
+      task = null
       const area = full ? slot.parentElement ?? slot : slot
       const maxWidth = area.clientWidth || frame.clientWidth || 320
       const maxHeight = area.clientHeight || window.innerHeight
       void doc.getPage(page).then((pdfPage) => {
-        if (cancelled) return
-        task?.cancel()
-        const ratio = window.devicePixelRatio || 1
+        if (cancelled || drawId !== generation) return
+        const ratio = Math.min(window.devicePixelRatio || 1, 2)
         const base = pdfPage.getViewport({ scale: 1 })
         const phoneLandscape = !full && window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches
         const widthFit = maxWidth / base.width
@@ -3760,19 +3768,54 @@ function PdfViewer({
           x: Math.min(0, Math.max(maxX, panRef.current.x)),
           y: Math.min(0, Math.max(maxY, panRef.current.y)),
         }
-        const viewport = pdfPage.getViewport({ scale: fitBase * zoom * ratio })
+        const widthLimit = base.width > 0 ? 2000 / base.width : 0
+        const areaLimit =
+          base.width > 0 && base.height > 0 ? Math.sqrt(8_000_000 / (base.width * base.height)) : 0
+        let scale = fitBase * zoom * ratio
+        if (widthLimit > 0) scale = Math.min(scale, widthLimit)
+        if (areaLimit > 0) scale = Math.min(scale, areaLimit)
+        const viewport = pdfPage.getViewport({ scale })
         canvas.width = Math.floor(viewport.width)
         canvas.height = Math.floor(viewport.height)
-        frame.style.boxSizing = 'content-box'
-        frame.style.width = `${frameW}px`
-        frame.style.height = `${frameH}px`
-        canvas.style.width = `${cssWidth}px`
-        canvas.style.height = `${cssHeight}px`
-        canvas.style.maxWidth = zoom > 1 ? 'none' : ''
-        canvas.style.transform = `translate(${panRef.current.x}px, ${panRef.current.y}px)`
+        const cssFit = zoom <= 1 && !full && !phoneLandscape
+        if (cssFit) {
+          frame.style.boxSizing = ''
+          frame.style.width = '100%'
+          frame.style.height = 'auto'
+          frame.style.maxWidth = '100%'
+          canvas.style.width = ''
+          canvas.style.height = ''
+          canvas.style.maxWidth = ''
+          canvas.style.transform = ''
+        } else {
+          frame.style.boxSizing = 'content-box'
+          frame.style.width = `${frameW}px`
+          frame.style.height = `${frameH}px`
+          frame.style.maxWidth = ''
+          canvas.style.width = `${cssWidth}px`
+          canvas.style.height = `${cssHeight}px`
+          canvas.style.maxWidth = zoom > 1 ? 'none' : ''
+          canvas.style.transform = `translate(${panRef.current.x}px, ${panRef.current.y}px)`
+        }
+        setPaintFailed(false)
         const renderTask = pdfPage.render({ canvas, viewport })
         task = renderTask
-        void renderTask.promise.catch(() => {})
+        void renderTask.promise.then(
+          () => {
+            if (cancelled || drawId !== generation) return
+            setPaintFailed(false)
+          },
+          (error: unknown) => {
+            if (cancelled || drawId !== generation) return
+            const name = error && typeof error === 'object' && 'name' in error ? String(error.name) : ''
+            const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : ''
+            if (name === 'RenderingCancelledException' || message.includes('Rendering cancelled')) return
+            setPaintFailed(true)
+          },
+        )
+      }).catch(() => {
+        if (cancelled || drawId !== generation) return
+        setPaintFailed(true)
       })
     }
     draw()
@@ -3781,7 +3824,12 @@ function PdfViewer({
     window.addEventListener('resize', draw)
     return () => {
       cancelled = true
-      task?.cancel()
+      generation += 1
+      try {
+        task?.cancel()
+      } catch {
+        // 이미 끝난 렌더는 취소하지 않는다.
+      }
       observer.disconnect()
       window.removeEventListener('resize', draw)
     }
@@ -4208,7 +4256,8 @@ function PdfViewer({
             ref={pageFrameRef}
             style={{ touchAction: zoom > 1 ? 'none' : 'pan-y', cursor: zoom > 1 ? 'grab' : undefined }}
           >
-            <canvas ref={canvasRef} />
+            <canvas ref={canvasRef} hidden={paintFailed} />
+            {paintFailed ? <p className="empty-note">슬라이드를 불러오지 못했습니다. 새로고침해 주세요</p> : null}
           </div>
         </div>
         {full ? null : (
