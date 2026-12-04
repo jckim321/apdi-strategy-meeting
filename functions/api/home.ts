@@ -209,6 +209,7 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
   ).all<{ title: string; start_date: string; end_date: string | null; progress: number | null }>()
   return json({
     ...common,
+    bsc_year: bscYear,
     shared_strategy: {
       metrics: bscRows
         .filter((row) => Number(row.shared) === 1)

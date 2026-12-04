@@ -996,6 +996,10 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
             openBox={section === '회의' ? openBox : false}
             onBoxOpened={() => setOpenBox(false)}
             onExecution={() => setSection('실행')}
+            onDecisions={(key) => {
+              setExecPerspective(key)
+              setSection('실행')
+            }}
           />
         ) : section === '전략' && role === 'chair' ? (
           <StrategyLock
@@ -2571,6 +2575,7 @@ function Meetings({
   openBox,
   onBoxOpened,
   onExecution,
+  onDecisions,
 }: {
   surface: 'meetings' | 'calendar'
   role: string
@@ -2588,6 +2593,7 @@ function Meetings({
   openBox: boolean
   onBoxOpened: () => void
   onExecution: () => void
+  onDecisions: (perspective: string) => void
 }) {
   const [list, setList] = useState<MeetingList | null>(null)
   const [agendaCounts, setAgendaCounts] = useState<Record<string, number>>({})
@@ -2607,6 +2613,41 @@ function Meetings({
     surface === 'calendar' ? 'month' : detailId || focusId || openCreate ? 'list' : openBox ? 'box' : 'list',
   )
   const [wantCreate, setWantCreate] = useState(0)
+  const [plan, setPlan] = useState<'calendar' | 'roadmap'>('calendar')
+  const [planYear, setPlanYear] = useState<number | null>(null)
+  const [planLinks, setPlanLinks] = useState<TrackData | null>(null)
+
+  useEffect(() => {
+    if (surface !== 'calendar') return
+    let cancelled = false
+    fetch('/api/home', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { bsc_year?: number }) : null))
+      .then((body) => {
+        if (cancelled) return
+        const value = Number(body?.bsc_year)
+        setPlanYear(Number.isInteger(value) && value >= 2000 ? value : Number(seoulDay().slice(0, 4)))
+      })
+      .catch(() => {
+        if (!cancelled) setPlanYear(Number(seoulDay().slice(0, 4)))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [surface])
+
+  useEffect(() => {
+    if (surface !== 'calendar' || !chair || plan !== 'roadmap') return
+    let cancelled = false
+    fetch('/api/execution', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as TrackData) : null))
+      .then((payload) => {
+        if (!cancelled && payload) setPlanLinks(payload)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [surface, chair, plan])
 
   async function loadList() {
     const res = await fetch('/api/meetings', { cache: 'no-store' })
@@ -2934,7 +2975,7 @@ function Meetings({
           <p className="screen-lead">{sectionLead.일정}</p>
         </div>
         <div className="screen-tools">
-          {chair ? (
+          {chair && plan === 'calendar' ? (
             <button
               type="button"
               className="action small"
@@ -2946,6 +2987,53 @@ function Meetings({
           <ThemeSwitch theme={theme} onTheme={onTheme} />
         </div>
       </div>
+      <div className="tabs cal-tabs">
+        <button type="button" aria-current={plan === 'calendar' ? 'page' : undefined} onClick={() => setPlan('calendar')}>
+          달력
+        </button>
+        <button type="button" aria-current={plan === 'roadmap' ? 'page' : undefined} onClick={() => setPlan('roadmap')}>
+          연간 로드맵
+        </button>
+      </div>
+      {plan === 'roadmap' ? (
+        <>
+          <div className="cal-nav">
+            <button
+              type="button"
+              className="action secondary"
+              aria-label="이전 해"
+              disabled={planYear == null}
+              onClick={() => setPlanYear((current) => (current == null ? current : current - 1))}
+            >
+              이전
+            </button>
+            <h2>{planYear == null ? '' : `${planYear}년`}</h2>
+            <button
+              type="button"
+              className="action secondary"
+              aria-label="다음 해"
+              disabled={planYear == null}
+              onClick={() => setPlanYear((current) => (current == null ? current : current + 1))}
+            >
+              다음
+            </button>
+          </div>
+          {planYear != null ? (
+            <Roadmap
+              year={planYear}
+              links={chair ? planLinks : null}
+              readOnly={!chair}
+              onOpenMeeting={(id) => {
+                onFocusUsed()
+                setFace('workspace')
+                void loadDetail(id)
+              }}
+              onDecisions={onDecisions}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
       <div className="tabs cal-tabs">
         <button type="button" aria-current={tab === 'month' ? 'page' : undefined} onClick={() => setTab('month')}>
           월
@@ -2967,6 +3055,8 @@ function Meetings({
         }}
         onExecution={onExecution}
       />
+        </>
+      )}
     </div>
   )
 }
@@ -7901,11 +7991,13 @@ function Roadmap({
   links,
   onOpenMeeting,
   onDecisions,
+  readOnly = false,
 }: {
   year: number
   links: TrackData | null
   onOpenMeeting: (id: string) => void
   onDecisions: (perspective: string) => void
+  readOnly?: boolean
 }) {
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [meetings, setMeetings] = useState<MeetingItem[]>([])
@@ -8017,6 +8109,19 @@ function Roadmap({
       </div>
       <aside className="roadmap-detail">
         {pickedEvent ? (
+          readOnly ? (
+            <>
+              <h2>{pickedEvent.title}</h2>
+              <p>
+                기간{' '}
+                {pickedEvent.end_date && pickedEvent.end_date !== pickedEvent.start_date
+                  ? `${pickedEvent.start_date} ~ ${pickedEvent.end_date}`
+                  : pickedEvent.start_date}
+              </p>
+              <p>관점 {perspectives.find((item) => item.key === pickedEvent.perspective)?.name ?? '—'}</p>
+              <p>설명 {pickedEvent.memo || '—'}</p>
+            </>
+          ) : (
           <>
             <h2>{pickedEvent.title}</h2>
             <p>기간 {pickedEvent.end_date && pickedEvent.end_date !== pickedEvent.start_date ? `${pickedEvent.start_date} ~ ${pickedEvent.end_date}` : pickedEvent.start_date}</p>
@@ -8050,6 +8155,7 @@ function Roadmap({
               이 관점의 결정 {formatGrouped(perspectiveCounts(links, pickedEvent.perspective ?? '').decisions)}건 보기
             </button>
           </>
+          )
         ) : null}
       </aside>
     </div>
