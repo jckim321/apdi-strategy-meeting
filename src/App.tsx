@@ -279,6 +279,20 @@ function seoulDay(now = new Date()) {
   }).format(now)
 }
 
+function seoulYearElapsed(viewYear: number | null | undefined) {
+  if (viewYear == null) return null
+  const today = seoulDay()
+  const year = Number(today.slice(0, 4))
+  if (viewYear !== year) return null
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  const total = leap ? 366 : 365
+  const start = Date.parse(`${year}-01-01T00:00:00+09:00`)
+  const current = Date.parse(`${today}T00:00:00+09:00`)
+  const day = Math.round((current - start) / 86400000) + 1
+  const clamped = Math.min(total, Math.max(1, day))
+  return (clamped / total) * 100
+}
+
 function Ring({ tone, rate }: { tone?: string; rate?: number | null }) {
   const radius = 36
   const length = 2 * Math.PI * radius
@@ -540,6 +554,7 @@ function CommandHome({
     home?.execution && home.execution.total > 0
       ? Math.round((home.execution.done / home.execution.total) * 100)
       : null
+  const yearTick = seoulYearElapsed(home?.bsc_year)
 
   return (
     <div className="command">
@@ -703,6 +718,7 @@ function CommandHome({
                 </button>
               )}
             </div>
+            {yearTick != null ? <p className="year-tick-note">세로선 = 올해 경과</p> : null}
             <div className="score-grid">
               {perspectives.map((item) => {
                 const group = home?.bsc?.find((row) => row.perspective === item.key)
@@ -744,12 +760,15 @@ function CommandHome({
                           <span className="metric-name">{metric.name}</span>
                           <div className="metric-score">
                             <b className="num">{metric.rate != null ? `${formatGrouped(metric.rate)}%` : '-'}</b>
-                            <span className="home-metric-bar" aria-hidden="true">
-                              <i
-                                style={{
-                                  width: metric.rate != null ? `${Math.min(100, Math.max(0, metric.rate))}%` : '0%',
-                                }}
-                              />
+                            <span className="home-metric-scale">
+                              <span className="home-metric-bar" aria-hidden="true">
+                                <i
+                                  style={{
+                                    width: metric.rate != null ? `${Math.min(100, Math.max(0, metric.rate))}%` : '0%',
+                                  }}
+                                />
+                              </span>
+                              {yearTick != null ? <em className="year-tick" style={{ left: `${yearTick}%` }} /> : null}
                             </span>
                           </div>
                         </div>

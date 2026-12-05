@@ -1310,8 +1310,15 @@ span.member-photo {
   flex: none;
 }
 
-.home-metric-bar {
+.home-metric-scale {
+  position: relative;
   flex: 1 1 auto;
+  min-width: 0;
+  height: 6px;
+}
+
+.home-metric-bar {
+  display: block;
   height: 6px;
   border-radius: 999px;
   background: var(--line);
@@ -1323,6 +1330,23 @@ span.member-photo {
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
+}
+
+.year-tick {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.year-tick-note {
+  margin: -6px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .metric-line b,
