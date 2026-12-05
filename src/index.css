@@ -2265,10 +2265,14 @@ button.execution {
     flex: 1;
     justify-content: center;
     min-width: 0;
+    height: 100%;
     padding: 6px 2px;
     font-size: 13px;
     min-height: 44px;
     white-space: nowrap;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
   }
 
   .nav-extra {
@@ -2324,9 +2328,13 @@ button.execution {
     flex: 1;
     justify-content: center;
     min-width: 0;
+    height: 100%;
     padding: 6px 2px;
     font-size: 13px;
     min-height: 44px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
   }
 
   .nav-extra {
