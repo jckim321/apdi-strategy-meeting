@@ -710,52 +710,52 @@ function CommandHome({
                 const lines = group?.metrics ?? []
                 const ready = score != null
                 const waiting = !ready && lines.length > 0 && Boolean(group?.waiting)
-                const metricLine = (metric: {
-                  name: string
-                  rate: number | null
-                  waiting?: boolean
-                  target?: number | null
-                  unit?: string
-                }) => (
-                  <p key={metric.name} className="metric-line">
-                    <span>{metric.name}</span>
-                    <b>
-                      {metric.rate != null
-                        ? `${formatGrouped(metric.rate)}%`
-                        : metric.waiting
-                          ? `목표 ${amountText(metric.target, metric.unit ?? '')}`
-                          : '—'}
-                    </b>
-                  </p>
-                )
+                const slots = [0, 1].map((index) => lines[index] ?? null)
                 return (
                   <article key={item.name} className={`score-tile ${item.tone}`}>
                     <h3>{item.name}</h3>
-                    {ready ? (
-                      <>
-                        <Ring tone={item.tone} rate={score} />
-                        <p className="score-plain num">{formatGrouped(score)}%</p>
-                        <span className="score-bar">
-                          <i style={{ width: `${Math.min(100, score)}%` }} />
-                        </span>
-                        {lines.map(metricLine)}
-                      </>
-                    ) : waiting ? (
-                      lines.map(metricLine)
-                    ) : lines.length > 0 ? (
-                      <>
-                        <Ring />
-                        <p className="score-plain num">—</p>
-                        <span className="score-bar" />
-                        {lines.map(metricLine)}
-                      </>
-                    ) : (
-                      <>
-                        <Ring />
-                        <p className="score-plain num">—</p>
-                        <span className="score-bar" />
-                        <p className="metric-missing">지표 미설정</p>
-                      </>
+                    <div className="score-head">
+                      {ready ? (
+                        <>
+                          <Ring tone={item.tone} rate={score} />
+                          <p className="score-plain num">{formatGrouped(score)}%</p>
+                          <span className="score-bar">
+                            <i style={{ width: `${Math.min(100, score)}%` }} />
+                          </span>
+                        </>
+                      ) : lines.length > 0 && !waiting ? (
+                        <>
+                          <Ring />
+                          <p className="score-plain num">—</p>
+                          <span className="score-bar" />
+                        </>
+                      ) : lines.length === 0 ? (
+                        <>
+                          <Ring />
+                          <p className="score-plain num">—</p>
+                          <span className="score-bar" />
+                          <p className="metric-missing">지표 미설정</p>
+                        </>
+                      ) : null}
+                    </div>
+                    {slots.map((metric, index) =>
+                      metric ? (
+                        <div key={metric.name} className="metric-line">
+                          <span className="metric-name">{metric.name}</span>
+                          <div className="metric-score">
+                            <b className="num">{metric.rate != null ? `${formatGrouped(metric.rate)}%` : '-'}</b>
+                            <span className="home-metric-bar" aria-hidden="true">
+                              <i
+                                style={{
+                                  width: metric.rate != null ? `${Math.min(100, Math.max(0, metric.rate))}%` : '0%',
+                                }}
+                              />
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div key={`${item.key}-empty-${index}`} className="metric-line is-empty" aria-hidden="true" />
+                      ),
                     )}
                   </article>
                 )
