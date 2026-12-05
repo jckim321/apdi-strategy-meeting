@@ -3649,12 +3649,22 @@ button.roadmap-label {
 }
 
 .key-card em {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  color: var(--muted);
   font-size: 10px;
   font-style: normal;
+  line-height: 1.2;
 }
 
 .key-card.is-proposed {
   border-style: dashed;
+}
+
+.key-card.is-proposed b,
+.key-card.is-proposed span {
+  max-width: calc(100% - 32px);
 }
 
 .key-card.tone-1 {
@@ -3808,13 +3818,33 @@ button.roadmap-label {
     text-align: center;
   }
 
+  .key-phone .key-node.key-card {
+    position: relative;
+  }
+
   .key-phone .key-card b,
-  .key-phone .key-card em {
+  .key-phone .key-phone-pad {
     min-height: 16px;
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
     line-height: 1.3;
+  }
+
+  .key-phone .key-card em {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    min-height: 0;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: right;
+  }
+
+  .key-phone .key-card.is-proposed b,
+  .key-phone .key-card.is-proposed span {
+    max-width: calc(100% - 36px);
+    margin-inline: auto;
   }
 
   .key-phone .key-card span {

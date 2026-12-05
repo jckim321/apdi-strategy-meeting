@@ -8634,7 +8634,8 @@ function KeyNodeButton({
     >
       <b>{phone ? node.when : node.mark}</b>
       <span>{node.title}</span>
-      {node.proposed ? <em>제안</em> : phone ? <em /> : null}
+      {node.proposed ? <em>제안</em> : null}
+      {phone ? <i className="key-phone-pad" aria-hidden="true" /> : null}
     </button>
   )
 }
