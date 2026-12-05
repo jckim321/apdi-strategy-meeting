@@ -125,7 +125,13 @@ export function homeBsc(rows: MetricRow[], autoActual: number | null) {
       .map((row) => {
         const actual = row.auto_key === 'decision_rate' ? autoActual : asNumber(row.actual)
         const target = asNumber(row.target)
-        return { name: row.name, rate: achievement(actual, target), waiting: target != null && actual == null }
+        return {
+          name: row.name,
+          unit: row.unit,
+          target,
+          rate: achievement(actual, target),
+          waiting: target != null && actual == null,
+        }
       })
     const usable = scored.filter((item) => item.rate != null)
     const score =
@@ -136,7 +142,13 @@ export function homeBsc(rows: MetricRow[], autoActual: number | null) {
       perspective,
       score,
       waiting: scored.some((item) => item.waiting),
-      metrics: scored.slice(0, 2).map((item) => ({ name: item.name, rate: item.rate, waiting: item.waiting })),
+      metrics: scored.slice(0, 2).map((item) => ({
+        name: item.name,
+        unit: item.unit,
+        target: item.target,
+        rate: item.rate,
+        waiting: item.waiting,
+      })),
     }
   })
 }

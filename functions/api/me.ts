@@ -34,6 +34,7 @@ export const onRequestGet = async (context: {
   }
 
   return Response.json({
+    email,
     name: member.name,
     role: member.role,
     status: member.status,

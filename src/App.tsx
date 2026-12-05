@@ -8,7 +8,7 @@ const sectionLead: Record<(typeof sections)[number], string> = {
   홈: '다음 회의와 해야 할 일, 4대 지표 현황을 한눈에 봅니다.',
   회의: '회의를 열면 안건별 발표 자료·사전 의견·회의록을 볼 수 있습니다.',
   화상: '대표가 위원을 긴급 화상회의로 소집하는 곳입니다.',
-  일정: '연간 행사와 회의 일정입니다. 월·연간 보기를 바꿀 수 있습니다.',
+  일정: '달력·연간 로드맵·연간 주요활동을 바꿔 볼 수 있습니다.',
   실행: '회의에서 정한 결정과 해야 할 일을 담당·기한별로 봅니다.',
   참여: '안건 제안과 의견, 아이디어를 남기는 곳입니다.',
 }
@@ -76,7 +76,7 @@ type HomeData = {
     perspective: string
     score: number | null
     waiting?: boolean
-    metrics: { name: string; rate: number | null; waiting?: boolean }[]
+    metrics: { name: string; rate: number | null; waiting?: boolean; target?: number | null; unit?: string }[]
   }[]
   bsc_year?: number
   bsc_has_target?: boolean
@@ -460,6 +460,7 @@ const sectionIcon: Record<(typeof sections)[number], ReactNode> = {
 
 function CommandHome({
   name,
+  email,
   chair,
   home,
   now,
@@ -472,6 +473,7 @@ function CommandHome({
   onBox,
 }: {
   name: string
+  email: string
   chair: boolean
   home: HomeData | null
   now: Date
@@ -528,6 +530,10 @@ function CommandHome({
       ].filter((row) => row != null)
     : []
   const [menu, setMenu] = useState(false)
+  const [photo, setPhoto] = useState(true)
+  useEffect(() => {
+    setPhoto(true)
+  }, [email])
   const next = home?.next ?? null
   const count = next ? countdownOf(next.starts_at, now) : null
   const rate =
@@ -559,7 +565,16 @@ function CommandHome({
                 aria-expanded={menu}
                 onClick={() => setMenu((open) => !open)}
               >
-                {name.slice(0, 2)}
+                {photo && email ? (
+                  <img
+                    className="avatar-photo"
+                    alt=""
+                    src={`/api/members/photo?email=${encodeURIComponent(email)}`}
+                    onError={() => setPhoto(false)}
+                  />
+                ) : (
+                  name.slice(0, 2)
+                )}
               </button>
               {menu ? (
                 <div className="avatar-menu">
@@ -695,15 +710,21 @@ function CommandHome({
                 const lines = group?.metrics ?? []
                 const ready = score != null
                 const waiting = !ready && lines.length > 0 && Boolean(group?.waiting)
-                const metricLine = (metric: { name: string; rate: number | null; waiting?: boolean }) => (
+                const metricLine = (metric: {
+                  name: string
+                  rate: number | null
+                  waiting?: boolean
+                  target?: number | null
+                  unit?: string
+                }) => (
                   <p key={metric.name} className="metric-line">
                     <span>{metric.name}</span>
                     <b>
-                      {metric.waiting
-                        ? '실적 입력 대기'
-                        : metric.rate == null
-                          ? '—'
-                          : `${formatGrouped(metric.rate)}%`}
+                      {metric.rate != null
+                        ? `${formatGrouped(metric.rate)}%`
+                        : metric.waiting
+                          ? `목표 ${amountText(metric.target, metric.unit ?? '')}`
+                          : '—'}
                     </b>
                   </p>
                 )
@@ -720,15 +741,7 @@ function CommandHome({
                         {lines.map(metricLine)}
                       </>
                     ) : waiting ? (
-                      <>
-                        <Ring rate={0} />
-                        <p className="score-plain num">0%</p>
-                        <span className="score-bar">
-                          <i style={{ width: '0%' }} />
-                        </span>
-                        {lines.map(metricLine)}
-                        <p className="metric-missing">실적 입력 대기</p>
-                      </>
+                      lines.map(metricLine)
                     ) : lines.length > 0 ? (
                       <>
                         <Ring />
@@ -842,6 +855,7 @@ function CommandHome({
 function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: ThemeName) => void }) {
   const [gate, setGate] = useState<Gate>('loading')
   const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
   const [role, setRole] = useState('')
   const [section, setSection] = useState<Section>('홈')
   const [home, setHome] = useState<HomeData | null>(null)
@@ -861,6 +875,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
       .then(async (res) => {
         if (!res.ok) return null
         return (await res.json()) as {
+          email: string
           name: string
           role: string
           status: string
@@ -877,6 +892,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
           return
         }
         setName(member.name)
+        setEmail(member.email)
         setRole(member.role)
         setGate('ready')
       })
@@ -968,6 +984,7 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
         {section === '홈' ? (
           <CommandHome
             name={name}
+            email={email}
             chair={role === 'chair'}
             home={home}
             now={now}
@@ -3139,6 +3156,7 @@ function Meetings({
             </section>
             <section>
               <h2>지난 회의</h2>
+              {list && list.past.length === 0 ? <p className="pending">아직 지난 회의가 없습니다</p> : null}
               <MeetingRows
                 meetings={list?.past ?? []}
                 total={list?.total ?? 0}
@@ -5640,7 +5658,7 @@ function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaI
         ? '다시 올리기(교체)'
         : '이 안건 자료 올리기'
   return (
-    <>
+    <div className="slide-focus">
       {showUpload ? (
         <input
           ref={fileRef}
@@ -5671,7 +5689,7 @@ function SlideFocus({ meetingId, agendaId, chair }: { meetingId: string; agendaI
           onUpload={pickFile}
         />
       ) : null}
-    </>
+    </div>
   )
 }
 
