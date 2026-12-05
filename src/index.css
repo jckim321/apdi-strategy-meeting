@@ -329,8 +329,39 @@ li,
 
 .person .actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   flex: none;
+}
+
+.member-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.member-photo {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--line);
+  color: var(--text);
+}
+
+span.member-photo {
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.member-photo-upload {
+  display: inline-flex;
+  align-items: center;
 }
 
 .join {

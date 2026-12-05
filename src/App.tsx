@@ -1601,11 +1601,64 @@ function StrategyIdeas() {
   )
 }
 
+function MemberFace({ email, name, tick }: { email: string; name: string; tick: number }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    setFailed(false)
+  }, [email, tick])
+  if (failed) {
+    return (
+      <span className="member-photo" aria-hidden="true">
+        {name.trim().slice(0, 1) || email.slice(0, 1)}
+      </span>
+    )
+  }
+  return (
+    <img
+      className="member-photo"
+      alt=""
+      src={`/api/members/photo?email=${encodeURIComponent(email)}&v=${tick}`}
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+function fitPhoto(file: File) {
+  return new Promise<Blob>((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const image = new Image()
+    image.onload = () => {
+      const scale = Math.min(1, 400 / image.width, 400 / image.height)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        URL.revokeObjectURL(url)
+        reject(new Error('canvas'))
+        return
+      }
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(url)
+        if (blob) resolve(blob)
+        else reject(new Error('blob'))
+      }, 'image/jpeg', 0.85)
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('image'))
+    }
+    image.src = url
+  })
+}
+
 function ChairAdmin() {
   const [link, setLink] = useState('')
   const [pending, setPending] = useState<PendingPerson[]>([])
   const [members, setMembers] = useState<ListedMember[]>([])
   const [busy, setBusy] = useState(false)
+  const [photoTick, setPhotoTick] = useState(0)
 
   async function load() {
     const [pendingRes, memberRes] = await Promise.all([
@@ -1658,6 +1711,29 @@ function ChairAdmin() {
     if (res.ok) await load()
   }
 
+  async function uploadPhoto(email: string, file: File) {
+    try {
+      const blob = await fitPhoto(file)
+      const body = new FormData()
+      body.set('email', email)
+      body.set('file', new File([blob], 'photo.jpg', { type: 'image/jpeg' }))
+      const res = await fetch('/api/members/photo', { method: 'POST', cache: 'no-store', body })
+      if (res.ok) setPhotoTick((value) => value + 1)
+    } catch {
+      return
+    }
+  }
+
+  async function removePhoto(email: string) {
+    const res = await fetch('/api/members/photo', {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    })
+    if (res.ok) setPhotoTick((value) => value + 1)
+  }
+
   return (
     <div className="admin">
       <section>
@@ -1701,13 +1777,32 @@ function ChairAdmin() {
         <div className="people">
           {members.map((person) => (
             <article className="person" key={person.email}>
-              <div>
-                <p>{person.name}</p>
-                <p className="meta">{person.email}</p>
+              <div className="member-line">
+                <MemberFace email={person.email} name={person.name} tick={photoTick} />
+                <div>
+                  <p>{person.name}</p>
+                  <p className="meta">{person.email}</p>
+                </div>
               </div>
-              {person.role !== 'chair' ? (
-                <div className="actions">
-                  {person.status === 'blocked' ? (
+              <div className="actions">
+                <label className="action secondary member-photo-upload">
+                  사진 올리기
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (file) void uploadPhoto(person.email, file)
+                    }}
+                  />
+                </label>
+                <button type="button" className="action secondary" onClick={() => void removePhoto(person.email)}>
+                  삭제
+                </button>
+                {person.role !== 'chair' ? (
+                  person.status === 'blocked' ? (
                     <button type="button" className="action" onClick={() => void act('/api/members/unblock', person.email)}>
                       차단 해제
                     </button>
@@ -1715,9 +1810,9 @@ function ChairAdmin() {
                     <button type="button" className="action secondary" onClick={() => void act('/api/members/block', person.email)}>
                       차단
                     </button>
-                  )}
-                </div>
-              ) : null}
+                  )
+                ) : null}
+              </div>
             </article>
           ))}
         </div>
