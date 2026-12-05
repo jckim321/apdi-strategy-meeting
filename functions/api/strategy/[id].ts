@@ -34,10 +34,10 @@ export const onRequestPut = async (context: {
   const id = metricId(context.params)
   if (!id) return json(null, 400)
   const current = await context.env.DB.prepare(
-    `SELECT id, auto_key FROM bsc_metrics WHERE id = ?`,
+    `SELECT id, auto_key, agg FROM bsc_metrics WHERE id = ?`,
   )
     .bind(id)
-    .first<{ id: string; auto_key: string | null }>()
+    .first<{ id: string; auto_key: string | null; agg: string | null }>()
   if (!current) return json(null, 404)
 
   let record: Record<string, unknown>
@@ -56,10 +56,20 @@ export const onRequestPut = async (context: {
   const show = readShow(record.show_amount)
   if (!name || !unit || show == null || target === undefined || actual === undefined) return json(null, 400)
   if (typeof record.perspective === 'string' && !isPerspective(record.perspective)) return json(null, 400)
+  const sentAgg = record.agg
+  const agg =
+    sentAgg == null || sentAgg === ''
+      ? current.agg === 'sum'
+        ? 'sum'
+        : 'last'
+      : sentAgg === 'sum' || sentAgg === 'last'
+        ? sentAgg
+        : null
+  if (agg == null) return json(null, 400)
 
   await context.env.DB.prepare(
     `UPDATE bsc_metrics
-     SET name = ?, unit = ?, target = ?, actual = ?, show_amount = ?, why = ?, updated_at = datetime('now')
+     SET name = ?, unit = ?, target = ?, actual = ?, show_amount = ?, why = ?, agg = ?, updated_at = datetime('now')
      WHERE id = ?`,
   )
     .bind(
@@ -69,6 +79,7 @@ export const onRequestPut = async (context: {
       current.auto_key === 'decision_rate' ? null : actual == null ? null : String(actual),
       String(show),
       why,
+      agg,
       id,
     )
     .run()

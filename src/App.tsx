@@ -8161,6 +8161,8 @@ type StrategyMetric = {
   target?: number | null
   actual?: number | null
   shared?: number
+  agg?: string
+  months?: (number | null)[]
 }
 
 type StrategyData = {
@@ -8777,28 +8779,40 @@ function perspectiveCounts(links: TrackData | null, key: string) {
   }
 }
 
+function monthDraft(months: (number | null)[] | undefined) {
+  return Array.from({ length: 12 }, (_, index) => {
+    const value = months?.[index]
+    return value == null ? '' : groupAmount(String(value))
+  })
+}
+
 function ActualQuick({ metric, onSaved }: { metric: StrategyMetric; onSaved: () => Promise<void> }) {
-  const [value, setValue] = useState(metric.actual == null ? '' : groupAmount(String(metric.actual)))
+  const saved = metric.months ?? []
+  const [values, setValues] = useState(() => monthDraft(metric.months))
   const [busy, setBusy] = useState(false)
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const jobs: { month: number; value: number | null }[] = []
+    for (let index = 0; index < 12; index += 1) {
+      const next = amountOrNull(values[index] ?? '')
+      const prev = saved[index] ?? null
+      if (next === prev) continue
+      jobs.push({ month: index + 1, value: next })
+    }
+    if (jobs.length === 0) return
     setBusy(true)
     try {
-      const res = await fetch(`/api/strategy/${metric.id}`, {
-        method: 'PUT',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: metric.name,
-          unit: metric.unit,
-          why: metric.why ?? '',
-          show_amount: metric.show_amount ?? 1,
-          target: metric.target ?? null,
-          actual: amountOrNull(value),
-        }),
-      })
-      if (res.ok) await onSaved()
+      for (const job of jobs) {
+        const res = await fetch(`/api/strategy/${metric.id}/monthly`, {
+          method: 'PUT',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(job),
+        })
+        if (!res.ok) return
+      }
+      await onSaved()
     } finally {
       setBusy(false)
     }
@@ -8806,12 +8820,22 @@ function ActualQuick({ metric, onSaved }: { metric: StrategyMetric; onSaved: () 
 
   return (
     <form className="bsc-actual" onSubmit={(event) => void save(event)}>
-      <input
-        aria-label="실적"
-        value={value}
-        inputMode="decimal"
-        onChange={(event) => setValue(groupAmount(event.target.value))}
-      />
+      <div className="month-grid">
+        {values.map((value, index) => (
+          <label key={index + 1} className="month-cell">
+            <span>{index + 1}월</span>
+            <input
+              aria-label={`${index + 1}월`}
+              value={value}
+              inputMode="decimal"
+              onChange={(event) => {
+                const next = groupAmount(event.target.value)
+                setValues((current) => current.map((item, at) => (at === index ? next : item)))
+              }}
+            />
+          </label>
+        ))}
+      </div>
       <button type="submit" className="action secondary" disabled={busy}>
         저장
       </button>
@@ -9161,6 +9185,7 @@ function StrategyBoard({
   const [showAmount, setShowAmount] = useState('1')
   const [target, setTarget] = useState('')
   const [actual, setActual] = useState('')
+  const [agg, setAgg] = useState<'sum' | 'last'>('last')
   const [targetYear, setTargetYear] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -9172,8 +9197,11 @@ function StrategyBoard({
       .then(async (res) => (res.ok ? ((await res.json()) as StrategyData) : null))
       .then((payload) => {
         if (cancelled || !payload) return
+        if (year == null) {
+          setYear(payload.active_year)
+          if (payload.active_year !== payload.year) return
+        }
         setData(payload)
-        setYear((current) => current ?? payload.year)
       })
       .catch(() => {})
     return () => {
@@ -9209,6 +9237,7 @@ function StrategyBoard({
     setShowAmount(String(metric.show_amount ?? 1))
     setTarget(metric.target == null ? '' : groupAmount(String(metric.target)))
     setActual(metric.actual == null ? '' : groupAmount(String(metric.actual)))
+    setAgg(metric.agg === 'sum' ? 'sum' : 'last')
   }
 
   function beginAdd(perspective: string) {
@@ -9220,6 +9249,7 @@ function StrategyBoard({
     setShowAmount(perspective === 'financial' ? '0' : '1')
     setTarget('')
     setActual('')
+    setAgg('last')
   }
 
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
@@ -9238,6 +9268,7 @@ function StrategyBoard({
           show_amount: Number(showAmount),
           target: amountOrNull(target),
           actual: amountOrNull(actual),
+          agg,
         }),
       })
       if (!res.ok) return
@@ -9427,6 +9458,12 @@ function StrategyBoard({
         <KeyPlan startYear={year} chair onOpenMeeting={onOpenMeeting} />
       ) : null}
       {face === 'bsc' ? (
+      <>
+      {data && year != null && year !== data.active_year ? (
+        <p className="bsc-year-note">
+          지금 보는 {year}년은 홈에 표시되지 않습니다 (홈은 {data.active_year}년 기준)
+        </p>
+      ) : null}
       <div className="bsc-grid">
         {perspectives.map((item) => {
           const rows = metrics.filter((metric) => metric.perspective === item.key)
@@ -9456,7 +9493,8 @@ function StrategyBoard({
                     {openId === metric.id ? <p className="bsc-why">{metric.why || '—'}</p> : null}
                     {'target' in metric ? (
                       <p className="bsc-amount">
-                        목표 {amountText(metric.target, metric.unit)} · 실적 {amountText(metric.actual, metric.unit)}
+                        목표 {amountText(metric.target, metric.unit)} · {metric.agg === 'sum' ? '누적 실적' : '최근 실적'}{' '}
+                        {amountText(metric.actual, metric.unit)}
                       </p>
                     ) : null}
                     {chair && editing === metric.id ? (
@@ -9484,6 +9522,13 @@ function StrategyBoard({
                           목표
                           <input value={target} onChange={(event) => setTarget(groupAmount(event.target.value))} inputMode="decimal" />
                         </label>
+                        <label>
+                          집계 방식
+                          <select value={agg} onChange={(event) => setAgg(event.target.value === 'sum' ? 'sum' : 'last')}>
+                            <option value="sum">누적 합산</option>
+                            <option value="last">최근 값</option>
+                          </select>
+                        </label>
                         {auto ? null : (
                           <label>
                             실적
@@ -9501,7 +9546,7 @@ function StrategyBoard({
                       </form>
                     ) : null}
                     {chair && !auto && editing !== metric.id && 'target' in metric ? (
-                      <ActualQuick key={`${metric.id}-${metric.actual ?? ''}`} metric={metric} onSaved={reload} />
+                      <ActualQuick key={`${metric.id}-${(metric.months ?? []).join(',')}`} metric={metric} onSaved={reload} />
                     ) : null}
                     {chair ? (
                       <label className="share-switch">
@@ -9604,6 +9649,7 @@ function StrategyBoard({
           )
         })}
       </div>
+      </>
       ) : null}
     </div>
   )

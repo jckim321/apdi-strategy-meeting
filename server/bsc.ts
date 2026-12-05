@@ -17,6 +17,8 @@ export type MetricRow = {
   auto_key: string | null
   sort_no: number
   shared?: number
+  agg: string
+  months: (number | null)[]
 }
 
 export function seoulYear(now = new Date()) {
@@ -55,16 +57,60 @@ export async function decisionActual(env: Env) {
   return Math.round((Number(row?.done ?? 0) / total) * 100)
 }
 
+function emptyMonths() {
+  return Array.from({ length: 12 }, () => null) as (number | null)[]
+}
+
+function rolledActual(agg: string, months: (number | null)[], stored: number | null) {
+  let latest = 0
+  let latestValue: number | null = null
+  let sum = 0
+  let count = 0
+  for (let index = 0; index < months.length; index += 1) {
+    const value = months[index]
+    if (value == null) continue
+    count += 1
+    sum += value
+    if (index + 1 >= latest) {
+      latest = index + 1
+      latestValue = value
+    }
+  }
+  if (count === 0) return stored
+  return agg === 'sum' ? sum : latestValue
+}
+
 export async function loadMetrics(env: Env, year: number) {
   const rows = await env.DB.prepare(
-    `SELECT id, year, perspective, name, unit, target, actual, show_amount, why, auto_key, sort_no, shared
+    `SELECT id, year, perspective, name, unit, target, actual, show_amount, why, auto_key, sort_no, shared, agg
      FROM bsc_metrics
      WHERE year = ?
      ORDER BY sort_no, rowid`,
   )
     .bind(String(year))
     .all<MetricRow>()
-  return rows.results ?? []
+  const list = rows.results ?? []
+  const monthly = await env.DB.prepare(
+    `SELECT bsc_monthly.metric_id AS metric_id, bsc_monthly.month AS month, bsc_monthly.value AS value
+     FROM bsc_monthly
+     JOIN bsc_metrics ON bsc_metrics.id = bsc_monthly.metric_id
+     WHERE bsc_metrics.year = ?`,
+  )
+    .bind(String(year))
+    .all<{ metric_id: string; month: number; value: number }>()
+  const byMetric = new Map<string, (number | null)[]>()
+  for (const row of monthly.results ?? []) {
+    const month = Number(row.month)
+    if (!Number.isInteger(month) || month < 1 || month > 12) continue
+    const months = byMetric.get(row.metric_id) ?? emptyMonths()
+    months[month - 1] = asNumber(row.value)
+    byMetric.set(row.metric_id, months)
+  }
+  return list.map((row) => {
+    const months = byMetric.get(row.id) ?? emptyMonths()
+    const agg = row.agg === 'sum' ? 'sum' : 'last'
+    return { ...row, agg, months, actual: rolledActual(agg, months, asNumber(row.actual)) }
+  })
 }
 
 export function yearWindow(now = new Date()) {
@@ -108,6 +154,8 @@ export function viewMetric(row: MetricRow, chair: boolean, autoActual: number | 
     rate: achievement(actual, target),
     waiting: target != null && actual == null ? 1 : 0,
     shared: Number(row.shared) === 1 ? 1 : 0,
+    agg: row.agg === 'sum' ? 'sum' : 'last',
+    months: Array.isArray(row.months) ? row.months : emptyMonths(),
   }
   if (!chair && !shown) return base
   return {
