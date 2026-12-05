@@ -4411,6 +4411,30 @@ button.video-enter,
   cursor: default;
 }
 
+@media (min-width: 769px) and (min-height: 501px) {
+  .video-dock {
+    left: 88px;
+    right: auto;
+    width: min(calc(100% - 88px), calc(100dvw - 88px));
+    max-width: calc(100dvw - 88px);
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .video-dock > .video-yes,
+  .video-dock > .video-no,
+  .video-dock > .video-end {
+    flex: 0 0 auto;
+  }
+
+  .video-dock > .video-enter {
+    flex: 1 1 12rem;
+    max-width: 28rem;
+    min-width: 0;
+  }
+}
+
 .video-history {
   margin-top: 28px;
   display: flex;
