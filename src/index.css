@@ -4723,6 +4723,64 @@ button.video-enter,
   }
 }
 
+@media (max-width: 768px) and (orientation: portrait) {
+  .strategy {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .strategy .year-tools,
+  .strategy .year-row {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .strategy .year-tools > *,
+  .strategy .year-row select,
+  .strategy .year-tools .action {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .strategy .roadmap-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .strategy .roadmap-tabs button {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea,
+  .link-line input,
+  .join input,
+  .meeting-form input,
+  .meeting-form textarea,
+  .meeting-form select,
+  .draft-card .meeting-actions select,
+  .draft-extra select,
+  .draft-extra input,
+  .vote-card input,
+  .vote-card textarea,
+  .vote-card select,
+  .message-card textarea,
+  .bsc-actual input,
+  .year-row select {
+    font-size: 16px;
+  }
+}
+
 @media print {
   :root,
   [data-theme='light'],
