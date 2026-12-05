@@ -102,6 +102,11 @@
 | `0018_create_speak_requests.sql` | 발언 요청과 1인당 발언 시간. |
 | `0019_create_slide_questions.sql` | 슬라이드 질문 핀. |
 | `0020_create_strategy_ideas.sql` | 전략 제안과 공감. |
+| `0021_add_event_hidden.sql` | 로드맵 활동을 위원에게 숨김. |
+| `0022_add_event_key_plan.sql` | 연간 주요활동과 확정·제안 상태. |
+| `0023_add_member_photo.sql` | 위원 프로필 사진 키. |
+| `0024_create_video_calls.sql` | 화상 회의와 참석 응답. |
+| `0025_add_bsc_monthly.sql` | BSC 월별 실적과 집계 방식. |
 
 ## 배포
 
