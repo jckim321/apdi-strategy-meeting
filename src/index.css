@@ -2580,21 +2580,13 @@ button.execution {
   }
 
   .score-tile .ring-wrap {
-    display: none;
+    width: 72px;
+    height: 72px;
+    margin: 8px auto;
   }
 
-  .score-plain {
-    display: block;
-    margin: 2px 0 0;
-    font-size: 13px;
-  }
-
-  .score-bar {
-    display: block;
-    height: 3px;
-    margin: 6px 0;
-    border-radius: 999px;
-    background: var(--line);
+  .score-tile .ring-wrap strong {
+    font-size: 0.95rem;
   }
 
   .agenda-upload {
