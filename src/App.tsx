@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CS
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { messageTemplates } from './messageTemplates'
 
-const sections = ['홈', '회의', '일정', '실행', '참여'] as const
+const sections = ['홈', '회의', '화상', '일정', '실행', '참여'] as const
 
 const sectionLead: Record<(typeof sections)[number], string> = {
   홈: '다음 회의와 해야 할 일, 4대 지표 현황을 한눈에 봅니다.',
   회의: '회의를 열면 안건별 발표 자료·사전 의견·회의록을 볼 수 있습니다.',
+  화상: '대표가 위원을 긴급 화상회의로 소집하는 곳입니다.',
   일정: '연간 행사와 회의 일정입니다. 월·연간 보기를 바꿀 수 있습니다.',
   실행: '회의에서 정한 결정과 해야 할 일을 담당·기한별로 봅니다.',
   참여: '안건 제안과 의견, 아이디어를 남기는 곳입니다.',
@@ -376,6 +377,15 @@ function MeetingIcon() {
   )
 }
 
+function CameraIcon() {
+  return (
+    <Glyph>
+      <rect x="3" y="7" width="12" height="10" rx="2" />
+      <path d="M15 10.5 21 8v8l-6-2.5z" />
+    </Glyph>
+  )
+}
+
 function CalendarIcon() {
   return (
     <Glyph>
@@ -442,6 +452,7 @@ function MoonIcon() {
 const sectionIcon: Record<(typeof sections)[number], ReactNode> = {
   홈: <HomeIcon />,
   회의: <MeetingIcon />,
+  화상: <CameraIcon />,
   일정: <CalendarIcon />,
   실행: <RunIcon />,
   참여: <JoinIcon />,
@@ -981,6 +992,8 @@ function HomeScreen({ theme, onTheme }: { theme: ThemeName; onTheme: (theme: The
               setSection('회의')
             }}
           />
+        ) : section === '화상' ? (
+          <VideoRoom chair={role === 'chair'} />
         ) : section === '회의' || section === '일정' ? (
           <Meetings
             key={section}
@@ -9575,6 +9588,325 @@ function StrategyBoard({
       </div>
       ) : null}
     </div>
+  )
+}
+
+type VideoMember = {
+  email: string
+  name: string
+  role: string
+  has_photo: number
+  response: 'yes' | 'no' | null
+}
+
+type VideoCall = {
+  id: string
+  title: string
+  scheduled_text: string | null
+  link: string | null
+  status: string
+  created_by: string
+  created_at: string
+  my_response: 'yes' | 'no' | null
+}
+
+type VideoData = {
+  call: VideoCall | null
+  members: VideoMember[]
+}
+
+type VideoPast = {
+  id: string
+  title: string
+  scheduled_text: string | null
+}
+
+function roParticle(word: string) {
+  const last = [...word].pop() ?? ''
+  const code = last.codePointAt(0) ?? 0
+  if (code < 0xac00 || code > 0xd7a3) return '로'
+  return (code - 0xac00) % 28 === 0 ? '로' : '으로'
+}
+
+function summonNotice(title: string, when: string) {
+  const issue = title.trim() || '제목'
+  const time = when.trim() || '일시'
+  return `위원님께 APDI 대표 김종철입니다. ${issue}${roParticle(issue)} ${time}에 긴급 화상회의를 소집합니다. 회의 앱 → 화상에서 참석 여부를 알려 주시고 입장해 주십시오. APDI 대표 김종철 드림`
+}
+
+function VideoFace({ email, name, hasPhoto }: { email: string; name: string; hasPhoto: boolean }) {
+  const [failed, setFailed] = useState(false)
+  if (!hasPhoto || failed) {
+    return <span className="video-face">{name.trim().slice(0, 1) || email.slice(0, 1)}</span>
+  }
+  return (
+    <img
+      className="video-face"
+      alt=""
+      src={`/api/members/photo?email=${encodeURIComponent(email)}`}
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+function VideoCard({ person, live }: { person: VideoMember; live: boolean }) {
+  const lead = person.role === 'chair'
+  const tone = !live ? '' : person.response === 'yes' ? 'is-yes' : person.response === 'no' ? 'is-no' : 'is-wait'
+  const label = person.response === 'yes' ? '참석' : person.response === 'no' ? '불참' : '미응답'
+  return (
+    <article className={['video-card', !live && lead ? 'is-chair' : '', tone].filter(Boolean).join(' ')}>
+      <p className="video-card-kicker">{lead ? 'APDI · 의장' : 'APDI · 위원'}</p>
+      <VideoFace email={person.email} name={person.name} hasPhoto={person.has_photo === 1} />
+      <div>
+        <p className="video-card-name">{person.name}</p>
+        <p className="video-card-org">{lead ? 'APDI 대표' : 'APDI 최고전략회의'}</p>
+      </div>
+      {live ? <span className={`video-pill ${tone}`}>{label}</span> : null}
+    </article>
+  )
+}
+
+function VideoRoom({ chair }: { chair: boolean }) {
+  const [data, setData] = useState<VideoData | null>(null)
+  const [past, setPast] = useState<VideoPast[]>([])
+  const [summon, setSummon] = useState(false)
+  const [title, setTitle] = useState('')
+  const [when, setWhen] = useState('')
+  const [link, setLink] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/video', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as VideoData) : null))
+      .then((next) => {
+        if (!cancelled && next) setData(next)
+      })
+      .catch(() => {})
+    fetch('/api/video/history', { cache: 'no-store' })
+      .then(async (res) => (res.ok ? ((await res.json()) as { calls: VideoPast[] }) : null))
+      .then((next) => {
+        if (!cancelled && next) setPast(next.calls)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [busy])
+
+  const notice = summonNotice(title, when)
+
+  async function copyNotice() {
+    try {
+      await navigator.clipboard.writeText(notice)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  async function shareNotice() {
+    if (typeof navigator.share !== 'function') return
+    try {
+      await navigator.share({ text: notice })
+    } catch {
+      /* dismissed */
+    }
+  }
+
+  async function createCall() {
+    const issue = title.trim()
+    if (!issue || busy) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/video', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: issue,
+          scheduled_text: when.trim(),
+          link: link.trim(),
+        }),
+      })
+      if (!res.ok) return
+      setSummon(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function answer(response: 'yes' | 'no') {
+    if (busy) return
+    setBusy(true)
+    try {
+      await fetch('/api/video/response', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ response }),
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function closeCall(id: string) {
+    if (busy) return
+    if (!window.confirm('소집을 종료할까요?')) return
+    setBusy(true)
+    try {
+      await fetch(`/api/video/${id}/close`, { method: 'POST', cache: 'no-store' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const call = data?.call ?? null
+  const members = data?.members ?? []
+  const yesCount = members.filter((person) => person.response === 'yes').length
+  const noCount = members.filter((person) => person.response === 'no').length
+  const waitCount = members.length - yesCount - noCount
+
+  return (
+    <section className={call ? 'video-room is-live' : 'video-room'}>
+      <p className="video-kicker">STRATEGY ROOM · VIDEO</p>
+      <h1>화상 전략회의실</h1>
+      {call ? (
+        <>
+          <div className="video-live-head">
+            <p className="video-live">
+              <span className="video-live-dot" aria-hidden="true" />
+              LIVE
+            </p>
+            <h2 className="video-live-title">{call.title}</h2>
+            {call.scheduled_text ? <p className="video-live-when">{call.scheduled_text}</p> : null}
+          </div>
+          <div className="video-counts">
+            <p className="video-count is-yes">
+              <b>{yesCount}</b>
+              <span>참석</span>
+            </p>
+            <p className="video-count is-no">
+              <b>{noCount}</b>
+              <span>불참</span>
+            </p>
+            <p className="video-count is-wait">
+              <b>{waitCount}</b>
+              <span>미응답</span>
+            </p>
+          </div>
+          <div className="video-roster">
+            {members.map((person) => (
+              <VideoCard key={person.email} person={person} live />
+            ))}
+          </div>
+          <div className="video-dock">
+            <button
+              type="button"
+              className={call.my_response === 'yes' ? 'video-yes is-on' : 'video-yes'}
+              disabled={busy}
+              onClick={() => void answer('yes')}
+            >
+              참석합니다
+            </button>
+            <button
+              type="button"
+              className={call.my_response === 'no' ? 'video-no is-on' : 'video-no'}
+              disabled={busy}
+              onClick={() => void answer('no')}
+            >
+              불참합니다
+            </button>
+            {call.link ? (
+              <a className="video-enter" href={call.link} target="_blank" rel="noreferrer">
+                입장하기
+              </a>
+            ) : (
+              <button type="button" className="video-enter" disabled>
+                입장하기
+              </button>
+            )}
+            {chair ? (
+              <button type="button" className="video-end" disabled={busy} onClick={() => void closeCall(call.id)}>
+                소집 종료
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <>
+          <article className="video-idle">
+            <div className="video-pulse" aria-hidden="true">
+              <CameraIcon />
+            </div>
+            <h2>예정된 소집이 없습니다</h2>
+            <p>중요한 이슈가 생기면 대표가 위원님들을 이곳으로 소집합니다</p>
+          </article>
+          <div className="video-roster-block">
+            <h2>소속 위원</h2>
+            <div className="video-roster">
+              {members.map((person) => (
+                <VideoCard key={person.email} person={person} live={false} />
+              ))}
+            </div>
+          </div>
+          {chair ? (
+            <div className="video-summon">
+              {summon ? (
+                <form
+                  className="video-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void createCall()
+                  }}
+                >
+                  <label>
+                    이슈 제목
+                    <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+                  </label>
+                  <label>
+                    일시
+                    <input value={when} onChange={(event) => setWhen(event.target.value)} placeholder="예: 오늘 21:00" />
+                  </label>
+                  <label>
+                    화상 접속 링크
+                    <input value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://" />
+                  </label>
+                  <p className="video-notice">{notice}</p>
+                  <div className="video-form-actions">
+                    <button type="button" className="video-side" onClick={() => void copyNotice()}>
+                      복사
+                    </button>
+                    <button type="button" className="video-side" onClick={() => void shareNotice()}>
+                      공유
+                    </button>
+                    {copied ? <span>복사했습니다</span> : null}
+                  </div>
+                  <button type="submit" className="video-go" disabled={busy || !title.trim()}>
+                    소집하기
+                  </button>
+                </form>
+              ) : (
+                <button type="button" className="video-urgent" onClick={() => setSummon(true)}>
+                  긴급 소집하기
+                </button>
+              )}
+            </div>
+          ) : null}
+          <div className="video-history">
+            <h2>지난 소집 기록</h2>
+            {past.map((item) => (
+              <article className="video-history-row" key={item.id}>
+                <p>{item.title}</p>
+                {item.scheduled_text ? <p className="video-history-when">{item.scheduled_text}</p> : null}
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   )
 }
 
